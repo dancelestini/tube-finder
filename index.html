@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tube finder</title>
-<meta name="claude:search" content="A lab station tool that finds tubes in a freezer box. A fixed camera looks down at the box while you type or scan an antibody name or ID; the page reads every Data Matrix or QR code on the caps, rings the chosen tubes on the live view, shows their grid position on a small box map, and notes when a tube is taken out. Tabs hold the tube list and a PDF maker for cryo labels with a cap circle and side panel. Similar to a 2D rack scanner or a pick-to-light finder.">
+<meta name="claude:search" content="A lab station tool that finds tubes in a freezer box. A fixed camera looks down at the box while you type or scan an antibody name or ID; the page reads every Data Matrix or QR code on the caps, rings the chosen tubes on the live view, shows their grid position on a small box map, and notes when a tube is taken out. A phone can be paired by QR code to act as the camera while a laptop shows the view. Tabs hold the tube list and a PDF maker for cryo labels with a cap circle and side panel. Similar to a 2D rack scanner or a pick-to-light finder.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -94,6 +94,20 @@ label.tg input{width:20px;height:20px}
 .keys{font-size:13px;color:var(--soft);margin:0}
 .keys kbd{font:600 12px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:4px;padding:0 4px}
 #picked,#livemsg{margin:0}
+#pairbox{position:absolute;z-index:3;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(92%,380px);max-height:96%;overflow:auto;background:var(--card);color:var(--ink);border-radius:16px;padding:18px;text-align:center}
+#pairbox[hidden]{display:none}
+#qr svg{width:min(240px,60vw);height:auto;display:block;margin:6px auto}
+#pairurl{overflow-wrap:anywhere;font-size:12px}
+#paircode{letter-spacing:.08em}
+#cambar{display:none}
+#cambar [hidden],#pairbox [hidden]{display:none!important}
+body.cammode .top,body.cammode #rail{display:none}
+body.cammode #find{grid-template-columns:minmax(0,1fr);height:100dvh}
+body.cammode #stage{height:100dvh}
+body.cammode #cambar{display:flex;position:absolute;left:10px;right:10px;bottom:10px;gap:10px;align-items:center;background:rgba(13,28,36,.88);color:#fff;border-radius:12px;padding:10px;z-index:3}
+#cambar p{margin:0;flex:1;font-size:14px}
+#camgo{font-size:18px}
+body.cammode #empty{display:none}
 @media(max-width:760px){#find{grid-template-columns:minmax(0,1fr);height:auto}#stage{height:58dvh}#rail{border-left:0;overflow:visible}}
 </style>
 <main id="v-find" class="view">
@@ -105,6 +119,19 @@ label.tg input{width:20px;height:20px}
 <video id="vid" playsinline muted></video>
 <div id="busy" role="status">Reading codes…</div>
 <div id="livebar"><span id="livestat">Starting camera…</span><span id="livehit"></span></div>
+<div id="pairbox" hidden>
+<h2>Scan with the phone</h2>
+<div id="qr"></div>
+<p>Point the phone's camera at this code, open the link, then tap <b>Start camera</b>. Pairing code <b id="paircode"></b></p>
+<p class="note" id="pairurl"></p>
+<p id="pairstat" aria-live="polite"></p>
+<button id="paircancel" type="button">Cancel</button>
+</div>
+<div id="cambar">
+<button id="camgo" class="main" type="button" hidden>Start camera</button>
+<p id="camstat" aria-live="polite">This phone will be the camera for the laptop.</p>
+<button id="camstop" type="button">Stop</button>
+</div>
 </div>
 <div id="rail">
 <div class="srch">
@@ -118,6 +145,7 @@ label.tg input{width:20px;height:20px}
 <p id="picked" class="note" aria-live="polite"></p>
 <div class="ctl">
 <button id="live" class="main" type="button">Live camera</button>
+<button id="pair" type="button">Phone as camera</button>
 <button id="freeze" type="button" hidden>Freeze</button>
 <button id="torch" type="button" hidden>Light</button>
 <label class="btn" id="photobtn">Photo<input id="cam" type="file" accept="image/*" capture="environment"></label>
@@ -224,6 +252,7 @@ td.ok{color:var(--hot);font-weight:800}
 
 <script src="zxing.js"></script>
 <script src="jspdf.js"></script>
+<script src="peerjs.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i);
@@ -255,7 +284,7 @@ function setList(txt,save){
   targets=targets.filter(t=>byId.has(t.toUpperCase())||codes.some(c=>c.text===t));
   renderAll();
 }
-const nameOf=id=>byId.get(String(id).toUpperCase())?.name;
+const nameOf=id=>byId.get(String(id).toUpperCase())?.name??remoteNames.get(String(id).toUpperCase());
 
 /* placeholder illustration */
 (function(){
@@ -376,6 +405,7 @@ function renderAll(light){
   $('tb').innerHTML=list.map(r=>{const p=inPhoto.get(r.id.toUpperCase());return`<tr><td>${esc(r.id)}</td><td>${esc(r.name)}</td><td class="${p?'ok':''}">${p?esc(p):''}</td></tr>`}).join('');
   if(!live)draw();
   if(!light)preview();
+  sendTargets();
 }
 
 cv.addEventListener('click',e=>{
@@ -562,21 +592,29 @@ async function startLive(){
         gx.drawImage(vid,0,0,grab.width,grab.height);
         const res=await decodeFrame(gx.getImageData(0,0,grab.width,grab.height));
         if(!live||id!==loopId)break;
-        const now=performance.now(),f=dk/gk;
-        (res||[]).forEach(r=>{const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>fl({x:o.x*f,y:o.y*f}));
-          const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4,size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
-          seenMap.set(r.text,{text:r.text,pts,cx,cy,size,t:now})});
-        for(const[k,v]of seenMap)if(now-v.t>900)seenMap.delete(k);
-        codes=[...seenMap.values()];gridPositions();
-        codes.forEach(c=>{if(isTarget(c))targetSeen.set(c.text.toUpperCase(),{pos:c.pos||'?',t:now})});
-        frames++;if(now-lastFps>1000){$('livestat').textContent=`${codes.length} codes · ${(frames*1000/(now-lastFps)).toFixed(1)} reads/s`;frames=0;lastFps=now}
-        const hits=codes.filter(isTarget);
-        $('livehit').textContent=hits.length?hits.map(c=>(c.pos?c.pos+' ':'')+(nameOf(c.text)||c.text)).join(' · '):'';
-        $('livehit').className=hits.length?'on':'';$('livehit').hidden=!hits.length;
-        renderAll(true);
+        const norm=(res||[]).map(r=>{const p=r.position;return{t:r.text,p:[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>[o.x/grab.width,o.y/grab.height])}});
+        ingest(norm,'');
+        if(conn&&conn.open&&!remote)try{conn.send({type:'codes',fps:lastRate,codes:norm})}catch(e){}
       }else await new Promise(r=>setTimeout(r,100));
     }
   })();
+}
+let lastRate=0;
+/* norm: [{t:text,p:[[x,y]x4] in 0..1 of the camera frame}] -> codes on screen */
+function ingest(norm,extra){
+  const now=performance.now(),W=cv.width,H=cv.height;
+  norm.forEach(r=>{const pts=r.p.map(([x,y])=>fl({x:x*W,y:y*H}));
+    const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4,size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
+    seenMap.set(r.t,{text:r.t,pts,cx,cy,size,t:now})});
+  for(const[k,v]of seenMap)if(now-v.t>900)seenMap.delete(k);
+  codes=[...seenMap.values()];gridPositions();
+  codes.forEach(c=>{if(isTarget(c))targetSeen.set(c.text.toUpperCase(),{pos:c.pos||'?',t:now})});
+  frames++;if(now-lastFps>1000){lastRate=+(frames*1000/(now-lastFps)).toFixed(1);frames=0;lastFps=now}
+  $('livestat').textContent=`${codes.length} codes · ${extra||(lastRate+' reads/s')}`;
+  const hits=codes.filter(isTarget);
+  $('livehit').textContent=hits.length?hits.map(c=>(c.pos?c.pos+' ':'')+(nameOf(c.text)||c.text)).join(' · '):'';
+  $('livehit').className=hits.length?'on':'';$('livehit').hidden=!hits.length;
+  renderAll(true);
 }
 function liveBlocked(e){
   const inClaude=!!window.claude;
@@ -585,10 +623,11 @@ function liveBlocked(e){
     :'Could not open the camera'+(e&&e.name?` (${e.name})`:'')+'. Allow camera access for this site, and make sure the page is opened over https.';
 }
 function stopLive(){
+  if(remote){remote=false;closePair()}
   if(!live&&!stream)return;
   live=false;loopId++;
   stream?.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;
-  $('stage').classList.remove('live');$('live').textContent='Live camera';$('freeze').hidden=true;$('torch').hidden=true;$('photobtn').hidden=false;
+  $('stage').classList.remove('live');$('live').textContent='Live camera';$('pair').hidden=false;$('freeze').hidden=true;$('torch').hidden=true;$('photobtn').hidden=false;
   if(!img){codes=[];ctx.clearRect(0,0,cv.width,cv.height)}else fitMedia();
   renderAll(true);
 }
@@ -634,6 +673,76 @@ function drawMap(){
       else h+=`<circle cx="${x}" cy="${y}" r="9" fill="${nameOf(c.text)?'currentColor':'#f5a623'}" fill-opacity="${nameOf(c.text)?.28:.8}"/>`}}
   svg.innerHTML=h;
 }
+/* phone as camera: the phone decodes and streams, the laptop shows and controls (WebRTC via PeerJS) */
+let peer=null,conn=null,call=null,remote=false,camMode=false,wake=null,lastSent='';
+const remoteNames=new Map();
+const PEER_OPTS=(()=>{const h=store.get('tubefinder.peerhost');if(!h)return{debug:0};const[host,port]=h.split(':');return{host,port:+port||443,path:'/',secure:!!port&&port==='443',debug:0}})();
+const rid=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>'abcdefghjkmnpqrstuvwxyz23456789'[b%31]).join('');
+function closePair(){
+  try{call?.close()}catch(e){}try{conn?.close()}catch(e){}try{peer?.destroy()}catch(e){}
+  peer=conn=call=null;$('pairbox').hidden=true;lastSent='';
+}
+function sendTargets(force){
+  if(!conn||!conn.open||camMode)return;
+  const msg=JSON.stringify(targets);if(!force&&msg===lastSent)return;lastSent=msg;
+  try{conn.send({type:'targets',targets,names:targets.map(t=>[t.toUpperCase(),nameOf(t)||t])})}catch(e){}
+}
+async function startPair(){
+  $('livemsg').textContent='';
+  if(window.claude||!window.Peer||!window.RTCPeerConnection){$('livemsg').textContent=window.claude?'Pairing a phone works on your hosted copy (GitHub Pages), not inside Claude.':'This browser cannot pair with a phone.';return}
+  stopLive();closePair();
+  const code=rid(),url=new URL(location.href);url.hash='cam-'+code;
+  $('pairurl').textContent=url.href;$('paircode').textContent=code.toUpperCase();
+  $('pairbox').hidden=false;$('pairstat').textContent='Connecting to the pairing service…';
+  try{const w=await ZXingWASM.writeBarcode(url.href,{format:'QRCode',scale:1,addQuietZones:true});
+    const s=w.symbol;let d='';for(let y=0;y<s.height;y++)for(let x=0;x<s.width;x++)if(s.data[y*s.width+x]<128)d+=`M${x} ${y}h1v1h-1z`;
+    $('qr').innerHTML=`<svg viewBox="0 0 ${s.width} ${s.height}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`}catch(e){$('qr').textContent=''}
+  peer=new Peer('tubefinder-'+code,PEER_OPTS);
+  peer.on('open',()=>$('pairstat').textContent='Waiting for the phone…');
+  peer.on('error',e=>$('pairstat').textContent='Pairing problem: '+(e.type||e)+'. Check that both devices are online, then try again.');
+  peer.on('connection',c=>{conn=c;c.on('open',()=>{sendTargets(true);$('pairstat').textContent='Phone connected, starting video…'});c.on('close',phoneGone);
+    c.on('data',m=>{if(m&&m.type==='codes'&&remote)ingest(m.codes,`phone ${m.fps||0} reads/s`)})});
+  peer.on('call',cl=>{call=cl;cl.answer();cl.on('stream',s=>startRemote(s));cl.on('close',phoneGone)});
+}
+async function startRemote(s){
+  if(remote)return;
+  $('pairbox').hidden=true;
+  vid.srcObject=s;await vid.play().catch(()=>{});
+  await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));
+  live=true;remote=true;img=null;codes=[];seenMap.clear();targetSeen.clear();const id=++loopId;
+  const size=()=>{const VW=vid.videoWidth,VH=vid.videoHeight,k=Math.min(1,1600/Math.max(VW,VH)),w=Math.round(VW*k),h=Math.round(VH*k);if(w&&(w!==cv.width||h!==cv.height)){cv.width=w;cv.height=h;fitMedia()}};
+  size();vid.onresize=size;
+  $('stage').classList.remove('has');$('stage').classList.add('live');fitMedia();
+  (function frame(){if(!live||id!==loopId)return;draw();requestAnimationFrame(frame)})();
+  $('live').textContent='Disconnect phone';$('pair').hidden=true;$('freeze').hidden=true;$('photobtn').hidden=true;$('torch').hidden=true;
+  $('stat').textContent='Phone camera connected. The phone reads the codes; pick tubes here.';
+  sendTargets(true);
+}
+function phoneGone(){if(!remote&&$('pairbox').hidden)return;const was=remote;stopLive();closePair();$('livemsg').textContent=was?'The phone disconnected. Press "Phone as camera" to pair again.':''}
+$('pair').addEventListener('click',startPair);
+$('paircancel').addEventListener('click',closePair);
+
+/* phone side: opened from the QR code as #cam-xxxxxx */
+async function keepAwake(){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}
+function enterCamMode(code){
+  camMode=true;document.body.classList.add('cammode');$('camgo').hidden=false;
+  $('camgo').onclick=async()=>{
+    $('camgo').hidden=true;await startLive();
+    if(!live){$('camgo').hidden=false;$('camstat').textContent=$('livemsg').textContent||'Camera not available.';return}
+    keepAwake();$('camstat').textContent='Connecting to the laptop…';
+    if(!window.Peer){$('camstat').textContent='Pairing is not available in this browser.';return}
+    peer=new Peer(PEER_OPTS);
+    peer.on('open',()=>{
+      conn=peer.connect('tubefinder-'+code);
+      conn.on('open',()=>{$('camstat').textContent='Connected: keep this phone above the box. Pick tubes on the laptop.';call=peer.call('tubefinder-'+code,stream)});
+      conn.on('data',m=>{if(m&&m.type==='targets'){targets=m.targets||[];(m.names||[]).forEach(([k,v])=>remoteNames.set(k,v));renderAll(true)}});
+      conn.on('close',()=>$('camstat').textContent='The laptop disconnected. Scan its new code to pair again.');
+    });
+    peer.on('error',e=>$('camstat').textContent='Pairing problem: '+(e.type||e)+'. Scan the code on the laptop again.');
+  };
+}
+$('camstop').addEventListener('click',()=>{stopLive();closePair();$('camgo').hidden=false;$('camstat').textContent='Stopped.'});
+
 /* views */
 function showView(){
   const v=(location.hash||'#find').slice(1),ok=['find','tubes','labels'].includes(v)?v:'find';
@@ -654,7 +763,7 @@ $('torch').addEventListener('click',async()=>{
   const t=stream?.getVideoTracks()[0];if(!t)return;torchOn=!torchOn;
   try{await t.applyConstraints({advanced:[{torch:torchOn}]});$('torch').textContent=torchOn?'Light off':'Light'}catch(e){torchOn=false}
 });
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&live)stopLive()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&live&&!remote)stopLive();else if(!document.hidden&&camMode)keepAwake()});
 
 /* boot */
 ZXingWASM.prepareZXingModule({overrides:{locateFile:(p,pre)=>p.endsWith('.wasm')?new URL('zxing_full.wasm',location.href).href:pre+p},fireImmediately:true})
@@ -666,7 +775,9 @@ if(!saved&&!targets.length)targets=['AB0001','AB0012'];
 $('flip').checked=!!store.get('tubefinder.flip');$('auto').checked=!!store.get(KEYA);
 showView();
 setList($('csv').value,false);
-if($('auto').checked&&!window.claude)startLive();
+const camHash=/^#cam-([a-z0-9]{6})$/.exec(location.hash);
+if(camHash)enterCamMode(camHash[1]);
+else if($('auto').checked&&!window.claude)startLive();
 }
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
