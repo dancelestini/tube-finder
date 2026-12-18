@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tube finder</title>
-<meta name="claude:search" content="A lab tool that finds tubes in a freezer box from one photo. You load a list of tube IDs and names, pick the antibodies you want, take a photo of the box from above, and the page reads every Data Matrix or QR code on the caps and highlights the chosen tubes with their grid position. It also makes a PDF of cryo labels with a cap circle and side panel, each with a Data Matrix code, name and ID, plus a printable sheet of test codes. Similar to a 2D rack scanner or a barcode pick-to-light finder.">
+<meta name="claude:search" content="A lab station tool that finds tubes in a freezer box. A fixed camera looks down at the box while you type or scan an antibody name or ID; the page reads every Data Matrix or QR code on the caps, rings the chosen tubes on the live view, shows their grid position on a small box map, and notes when a tube is taken out. Tabs hold the tube list and a PDF maker for cryo labels with a cap circle and side panel. Similar to a 2D rack scanner or a pick-to-light finder.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -26,95 +26,114 @@ small,.note{color:var(--soft);font-size:14px}
 <body>
 
 <style>
-header{background:var(--sea);padding:18px 0 14px}
-header h1{font-size:clamp(32px,6vw,48px)}
-header p{margin:4px 0 0;color:var(--soft);max-width:70ch}
+.top{position:sticky;top:0;z-index:5;background:var(--sea);height:52px;display:flex;align-items:center;gap:4px;padding:0 10px}
+.top h1{font-size:21px;margin-right:auto;white-space:nowrap}
+.top nav{display:flex;gap:2px}
+.top a{font-weight:700;color:var(--ink);text-decoration:none;padding:0 12px;border-radius:8px;min-height:40px;display:flex;align-items:center}
+.top a[aria-current=page]{background:var(--ink);color:var(--bg)}
+#fs{min-height:40px;padding:4px 10px;font-size:14px}
+@media(max-width:520px){.top h1,#fs{display:none}.top nav{margin-right:auto}}
+.view[hidden]{display:none!important}
 </style>
-<header><div class="wrap">
+<div class="top">
 <h1>Tube finder</h1>
-<p>Pick the antibodies you need, take a photo of the box from straight above, and the matching tubes light up.</p>
-</div></header>
+<nav><a href="#find" data-v="find">Find</a><a href="#tubes" data-v="tubes">Tubes</a><a href="#labels" data-v="labels">Labels</a></nav>
+<button id="fs" type="button" title="Full screen">Full screen</button>
+</div>
 
 <style>
-#find{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;padding:20px 0}
-@media(max-width:860px){#find{grid-template-columns:minmax(0,1fr)}}
-#stage{position:relative;background:var(--ink);border-radius:14px;overflow:hidden;aspect-ratio:1/1;display:grid;place-items:center}
-#stage.has{aspect-ratio:auto}
-#cv{width:100%;height:auto;display:none;touch-action:manipulation}
-#stage.has #cv{display:block}
+#find{display:grid;grid-template-columns:minmax(0,1fr) 330px;height:calc(100dvh - 52px)}
+#stage{position:relative;background:#0b151b;overflow:hidden;display:grid;place-items:center;min-height:0}
+#media{position:relative;display:none}
+#stage.has #media,#stage.live #media{display:block}
 #stage.has #ph,#stage.live #ph{display:none}
-#vid{display:none;width:100%;height:auto}
-#stage.live{aspect-ratio:auto}
-#stage.live #vid{display:block}
-#stage.live #cv{display:block;position:absolute;inset:0;height:100%}
+#cv{display:block;width:100%;height:100%;touch-action:manipulation}
+#vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#ph{width:min(86%,70vh);height:auto}
 #livebar{display:none;position:absolute;top:10px;left:10px;right:10px;justify-content:space-between;gap:8px;pointer-events:none}
 #stage.live #livebar{display:flex}
 #livebar span{background:rgba(13,28,36,.8);color:#fff;font-weight:600;font-size:14px;padding:6px 10px;border-radius:8px}
-#livebar .on{background:#d6127e}
-.shots [hidden]{display:none!important}
-#ph{width:100%;height:100%}
-#busy{position:absolute;inset:auto 12px 12px 12px;background:rgba(13,28,36,.85);color:#fff;padding:10px 14px;border-radius:10px;display:none;font-weight:600}
+#livebar .on{background:#d6127e;font-size:18px}
+#busy{position:absolute;left:12px;right:12px;bottom:12px;background:rgba(13,28,36,.85);color:#fff;padding:10px 14px;border-radius:10px;display:none;font-weight:600}
 #busy.on{display:block}
-.shots{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
-.shots label.btn input{display:none}
-#tip{margin-top:8px}
-aside{display:flex;flex-direction:column;gap:14px}
-.box{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:14px}
-#sugg{list-style:none;margin:6px 0 0;padding:0;border-radius:10px;overflow:hidden}
+#empty{position:absolute;bottom:16px;left:16px;right:16px;color:#bfe3ee;text-align:center;font-size:15px}
+#stage.has #empty,#stage.live #empty{display:none}
+#rail{border-left:2px solid var(--line);overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px;background:var(--bg)}
+.srch{position:relative}
+#q{font-size:18px;padding:12px 14px;border-width:3px;border-color:var(--ink)}
+#sugg{list-style:none;margin:0;padding:0;position:absolute;left:0;right:0;top:100%;z-index:4;background:var(--card);border:2px solid var(--ink);border-top:0;border-radius:0 0 10px 10px;overflow:hidden}
+#sugg:empty{display:none}
 #sugg li button{width:100%;justify-content:space-between;border:0;border-radius:0;border-top:1px solid var(--line);text-align:left;font-weight:400}
+#sugg li:first-child button{background:light-dark(#fde8f3,#3a1428)}
 #sugg li button b{font-weight:600}
-#chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.chip{border:2px solid var(--hot);background:transparent;color:var(--ink);min-height:40px;padding:4px 10px;font-size:15px}
+#chips{display:flex;flex-wrap:wrap;gap:6px}
+#chips:empty{display:none}
+.chip{border:2px solid var(--hot);background:transparent;color:var(--ink);min-height:36px;padding:2px 10px;font-size:15px}
 .chip span{color:var(--hot);font-weight:800}
 #res{list-style:none;margin:0;padding:0}
-#res li{padding:8px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
+#chips{display:none!important}
+.x{min-height:36px;width:36px;padding:0;justify-content:center;border:0;background:transparent;color:var(--soft);font-size:22px}
+#res li{padding:6px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;line-height:1.25}
 #res li:first-child{border-top:0}
-.pos{font-weight:800;font-size:24px;color:var(--hot)}
-.miss .pos{color:var(--soft);font-size:15px;font-weight:600}
-.dot{width:12px;height:12px;border-radius:50%;background:var(--hot)}
-.miss .dot{background:var(--line)}
-#stat{font-weight:600}
-label.tg{display:flex;gap:8px;align-items:center;font-size:15px;min-height:44px}
+.pos{font-weight:800;font-size:30px;color:var(--hot);line-height:1}
+.miss .pos,.out .pos{color:var(--soft);font-size:15px;font-weight:700}
+.out .pos{color:#1a8a4a}
+.dot{width:24px;height:24px;border-radius:50%;background:var(--hot);color:#fff;font:800 13px/24px Overpass,sans-serif;text-align:center;font-style:normal}
+.miss .dot{background:var(--line)}.out .dot{background:#1a8a4a}
+#rail>*{flex-shrink:0}
+#map{width:100%;max-width:300px;height:auto;display:block;margin:0 auto}
+#map:empty{display:none}
+#stat{font-weight:600;font-size:14px;margin:0}
+.ctl{display:flex;flex-wrap:wrap;gap:8px}
+.ctl button,.ctl .btn{min-height:42px;padding:6px 12px;font-size:15px}
+.ctl [hidden]{display:none!important}
+.ctl label.btn input{display:none}
+#camsel{font:15px Overpass,system-ui,sans-serif;min-height:42px;border:2px solid var(--line);border-radius:10px;padding:4px 8px;background:var(--card);color:var(--ink);width:100%}
+label.tg{display:flex;gap:8px;align-items:center;font-size:15px;min-height:36px}
 label.tg input{width:20px;height:20px}
-#picked{min-height:22px}
+.keys{font-size:13px;color:var(--soft);margin:0}
+.keys kbd{font:600 12px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+#picked,#livemsg{margin:0}
+@media(max-width:760px){#find{grid-template-columns:minmax(0,1fr);height:auto}#stage{height:58dvh}#rail{border-left:0;overflow:visible}}
 </style>
-<main class="wrap">
+<main id="v-find" class="view">
 <section id="find">
-<div>
 <div id="stage">
 <svg id="ph" viewBox="0 0 400 400" aria-label="Empty box placeholder"></svg>
+<p id="empty">Start the camera or take a photo of the box from straight above.</p>
+<div id="media"><canvas id="cv" aria-label="Camera view of the box with highlighted tubes"></canvas></div>
 <video id="vid" playsinline muted></video>
-<canvas id="cv" aria-label="Photo of the box with highlighted tubes"></canvas>
 <div id="busy" role="status">Reading codes…</div>
 <div id="livebar"><span id="livestat">Starting camera…</span><span id="livehit"></span></div>
 </div>
-<div class="shots">
+<div id="rail">
+<div class="srch">
+<input id="q" type="search" placeholder="Type or scan: name or ID" autocomplete="off" aria-label="Search antibody" enterkeyhint="go">
+<ul id="sugg"></ul>
+</div>
+<div id="chips"></div>
+<ul id="res"></ul>
+<svg id="map" aria-label="Map of the box"></svg>
+<p id="stat">No photo yet.</p>
+<p id="picked" class="note" aria-live="polite"></p>
+<div class="ctl">
 <button id="live" class="main" type="button">Live camera</button>
 <button id="freeze" type="button" hidden>Freeze</button>
 <button id="torch" type="button" hidden>Light</button>
-<label class="btn main" id="photobtn">Take photo<input id="cam" type="file" accept="image/*" capture="environment"></label>
-<label class="btn">Choose image<input id="pick" type="file" accept="image/*"></label>
-<label class="tg"><input id="dim" type="checkbox" checked> Dim other tubes</label>
+<label class="btn" id="photobtn">Photo<input id="cam" type="file" accept="image/*" capture="environment"></label>
+<label class="btn">Image file<input id="pick" type="file" accept="image/*"></label>
 </div>
 <p id="livemsg" class="note" aria-live="polite"></p>
-<p id="tip" class="note">Hold the phone flat over the box, fill the frame with the box, avoid glare. Tap a tube in the photo to see what it is.</p>
-<p id="picked" class="note" aria-live="polite"></p>
+<select id="camsel" aria-label="Camera" hidden></select>
+<label class="tg"><input id="dim" type="checkbox" checked> Dim other tubes</label>
+<label class="tg"><input id="flip" type="checkbox"> Turn view 180° (A1 at the other corner)</label>
+<label class="tg"><input id="auto" type="checkbox"> Start the camera when this page opens</label>
+<p class="keys">Just start typing to search. <kbd>Enter</kbd> picks the top match, <kbd>Esc</kbd> clears the search, then all picks. A USB barcode scanner works too: scan a tube's side code to find where it sits.</p>
 </div>
-<aside>
-<div class="box">
-<h2>Find</h2>
-<input id="q" type="search" placeholder="Search name or ID, e.g. CD3" autocomplete="off" aria-label="Search antibody">
-<ul id="sugg"></ul>
-<div id="chips"></div>
-</div>
-<div class="box">
-<p id="stat">No photo yet.</p>
-<ul id="res"></ul>
-</div>
-</aside>
 </section>
 </main>
 
+<div id="v-tubes" class="view" hidden>
 <style>
 #list{background:var(--sea);padding:24px 0}
 #list .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
@@ -139,6 +158,8 @@ td.ok{color:var(--hot);font-weight:800}
 <div class="tbl"><table class="stack"><thead><tr><th>Code ID</th><th>Name</th><th>In last photo</th></tr></thead><tbody id="tb"></tbody></table></div>
 </div>
 </div></section>
+</div>
+<div id="v-labels" class="view" hidden>
 
 <style>
 #test{padding:24px 0 40px}
@@ -199,6 +220,7 @@ td.ok{color:var(--hot);font-weight:800}
 <img id="sheet" alt="Test sheet of Data Matrix codes on a 9 by 9 grid" hidden>
 </div>
 </div></section>
+</div>
 
 <script src="zxing.js"></script>
 <script src="jspdf.js"></script>
@@ -248,7 +270,8 @@ const nameOf=id=>byId.get(String(id).toUpperCase())?.name;
 function suggest(){
   const q=$('q').value.trim().toLowerCase();const ul=$('sugg');
   if(!q){ul.innerHTML='';return}
-  let m=list.filter(r=>r.id.toLowerCase().includes(q)||r.name.toLowerCase().includes(q)).slice(0,8);
+  let m=list.filter(r=>r.id.toLowerCase().includes(q)||r.name.toLowerCase().includes(q));
+  m.sort((a,b)=>(b.id.toLowerCase()===q)-(a.id.toLowerCase()===q)||(b.name.toLowerCase().startsWith(q))-(a.name.toLowerCase().startsWith(q)));m=m.slice(0,8);
   ul.innerHTML=m.map(r=>`<li><button data-id="${esc(r.id)}"><b>${esc(r.name)}</b><small>${esc(r.id)}</small></button></li>`).join('')
     ||`<li><button data-id="${esc($('q').value.trim())}"><b>Find code “${esc($('q').value.trim())}”</b><small>not in list</small></button></li>`;
 }
@@ -258,8 +281,19 @@ function addTarget(id){
   $('q').value='';$('sugg').innerHTML='';store.set(KEYT,JSON.stringify(targets));renderAll();$('q').focus();
 }
 $('q').addEventListener('input',suggest);
-$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const b=$('sugg').querySelector('button');if(b)addTarget(b.dataset.id)}});
+$('q').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){e.preventDefault();suggest();const b=$('sugg').querySelector('button');if(b)addTarget(b.dataset.id)}
+  else if(e.key==='Escape'){e.preventDefault();if($('q').value){$('q').value='';suggest()}else{targets=[];store.set(KEYT,'[]');renderAll(true)}}
+  else if(e.key==='Backspace'&&!$('q').value&&targets.length){targets.pop();store.set(KEYT,JSON.stringify(targets));renderAll(true)}
+});
+document.addEventListener('keydown',e=>{
+  const a=document.activeElement,tag=a&&a.tagName;
+  if(location.hash&&location.hash!=='#find')return;
+  if(/INPUT|TEXTAREA|SELECT/.test(tag)||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key.length===1||e.key==='Escape'){$('q').focus();if(e.key==='Escape')$('q').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))}
+});
 $('sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(b)addTarget(b.dataset.id)});
+$('res').addEventListener('click',e=>{const b=e.target.closest('.x');if(!b)return;targets=targets.filter(t=>t!==b.dataset.id);store.set(KEYT,JSON.stringify(targets));renderAll(true)});
 $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;targets=targets.filter(t=>t!==b.dataset.id);store.set(KEYT,JSON.stringify(targets));renderAll()});
 
 /* photo */
@@ -280,13 +314,13 @@ async function load(file){
     img=bmp;
     const seen=new Set();
     codes=res.filter(r=>r.isValid&&r.text&&!seen.has(r.text)&&seen.add(r.text)).map(r=>{
-      const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>({x:o.x*scale,y:o.y*scale}));
+      const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>fl({x:o.x*scale,y:o.y*scale}));
       const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4;
       const size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
       return{text:r.text,pts,cx,cy,size};
     });
     gridPositions();
-    $('stage').classList.add('has');
+    $('stage').classList.add('has');fitMedia();
     $('stat').dataset.ms=ms;
     renderAll();
   }catch(err){
@@ -312,7 +346,7 @@ function poly(pts){ctx.beginPath();pts.forEach((o,i)=>i?ctx.lineTo(o.x,o.y):ctx.
 function draw(){
   if(!img&&!live)return;
   const W=cv.width,H=cv.height,lw=Math.max(3,W/300);
-  if(live)ctx.clearRect(0,0,W,H);else ctx.drawImage(img,0,0,W,H);
+  ctx.save();if($('flip').checked)ctx.setTransform(-1,0,0,-1,W,H);ctx.drawImage(live?vid:img,0,0,W,H);ctx.restore();
   const hits=codes.filter(isTarget);
   if($('dim').checked&&hits.length){ctx.beginPath();ctx.rect(0,0,W,H);hits.forEach(c=>{ctx.moveTo(c.cx+c.size*1.1,c.cy);ctx.arc(c.cx,c.cy,c.size*1.1,0,7)});ctx.fillStyle='rgba(8,18,24,.6)';ctx.fill('evenodd')}
   codes.forEach(c=>{if(isTarget(c))return;poly(c.pts);ctx.lineWidth=lw/2;ctx.strokeStyle=nameOf(c.text)?'rgba(191,227,238,.9)':'#f5a623';ctx.stroke()});
@@ -333,12 +367,14 @@ function renderAll(light){
     const known=codes.filter(c=>nameOf(c.text)).length,unk=codes.length-known;
     $('stat').textContent=`${codes.length} codes read`+(unk?` (${unk} not in your list, shown in amber)`:'')+`.`+(codes.length?' Positions count from the top-left tube in the photo.':' Try more light, less glare, or move closer.');
   }
-  $('res').innerHTML=targets.map(t=>{const c=codes.find(c=>c.text.toUpperCase()===t.toUpperCase());
-    return`<li class="${c?'':'miss'}"><i class="dot"></i><div><b>${esc(nameOf(t)||t)}</b><br><small>${esc(t)}</small></div><span class="pos">${c?esc(c.pos||'Found'):(img||live?(live?'Not seen':'Not in photo'):'')}</span></li>`}).join('')
-    ||'<li><small>Search above to pick one or more tubes.</small></li>';
+  $('res').innerHTML=targets.map((t,i)=>{const c=codes.find(c=>c.text.toUpperCase()===t.toUpperCase()),ts=!c&&live&&codes.length>=3&&targetSeen.get(t.toUpperCase()),was=ts&&performance.now()-ts.t>2000?ts.pos:'';
+    const cls=c?'':(was?'out':'miss'),txt=c?esc(c.pos||'Found'):was?`Taken out (was ${esc(was)})`:ts?esc(ts.pos):(img||live?(live?'Not seen':'Not in photo'):'');
+    return`<li class="${cls}"><i class="dot">${i+1}</i><div><b>${esc(nameOf(t)||t)}</b><br><small>${esc(t)}</small></div><span class="pos">${txt}</span><button class="x" data-id="${esc(t)}" aria-label="Remove ${esc(nameOf(t)||t)}">×</button></li>`}).join('')
+    ||'<li><small>Type a name or ID above, or scan a tube.</small></li>';
+  drawMap();
   const inPhoto=new Map(codes.map(c=>[c.text.toUpperCase(),c.pos||'yes']));
   $('tb').innerHTML=list.map(r=>{const p=inPhoto.get(r.id.toUpperCase());return`<tr><td>${esc(r.id)}</td><td>${esc(r.name)}</td><td class="${p?'ok':''}">${p?esc(p):''}</td></tr>`}).join('');
-  draw();
+  if(!live)draw();
   if(!light)preview();
 }
 
@@ -501,20 +537,23 @@ async function startLive(){
   $('livemsg').textContent='';
   if(!navigator.mediaDevices?.getUserMedia){liveBlocked();return}
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+    const dev=store.get(KEYC),v={width:{ideal:3840},height:{ideal:2160}};
+    if(dev)v.deviceId={exact:dev};else v.facingMode={ideal:'environment'};
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:v})}
+    catch(e){if(!dev)throw e;store.set(KEYC,'');delete v.deviceId;stream=await navigator.mediaDevices.getUserMedia({audio:false,video:v})}
   }catch(e){liveBlocked(e);return}
   vid.srcObject=stream;await vid.play().catch(()=>{});
   await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));
-  live=true;img=null;codes=[];seenMap.clear();
+  live=true;img=null;codes=[];seenMap.clear();const id=++loopId;
   const VW=vid.videoWidth,VH=vid.videoHeight;
   dk=Math.min(1,1600/Math.max(VW,VH));cv.width=Math.round(VW*dk);cv.height=Math.round(VH*dk);
-  $('stage').classList.remove('has');$('stage').classList.add('live');
+  $('stage').classList.remove('has');$('stage').classList.add('live');fitMedia();listCams();targetSeen.clear();
+  (function frame(){if(!live||id!==loopId)return;draw();requestAnimationFrame(frame)})();
   $('live').textContent='Stop camera';$('freeze').hidden=false;$('photobtn').hidden=true;
   const track=stream.getVideoTracks()[0],caps=track.getCapabilities?.()||{};
   $('torch').hidden=!caps.torch;
   if(!worker)worker=makeWorker();
-  $('stat').textContent=`Live: ${VW}×${VH}. Hold the phone flat over the box.`;
-  const id=++loopId;
+  $('stat').textContent=`Live camera ${VW}×${VH}.`+(Math.max(VW,VH)<2500?' Low resolution: small codes may not read.':'');
   const grab=document.createElement('canvas'),gx=grab.getContext('2d',{willReadFrequently:true});
   const maxSide=2560,gk=Math.min(1,maxSide/Math.max(VW,VH));grab.width=Math.round(VW*gk);grab.height=Math.round(VH*gk);
   (async function loop(){
@@ -524,11 +563,12 @@ async function startLive(){
         const res=await decodeFrame(gx.getImageData(0,0,grab.width,grab.height));
         if(!live||id!==loopId)break;
         const now=performance.now(),f=dk/gk;
-        (res||[]).forEach(r=>{const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>({x:o.x*f,y:o.y*f}));
+        (res||[]).forEach(r=>{const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>fl({x:o.x*f,y:o.y*f}));
           const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4,size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
           seenMap.set(r.text,{text:r.text,pts,cx,cy,size,t:now})});
         for(const[k,v]of seenMap)if(now-v.t>900)seenMap.delete(k);
         codes=[...seenMap.values()];gridPositions();
+        codes.forEach(c=>{if(isTarget(c))targetSeen.set(c.text.toUpperCase(),{pos:c.pos||'?',t:now})});
         frames++;if(now-lastFps>1000){$('livestat').textContent=`${codes.length} codes · ${(frames*1000/(now-lastFps)).toFixed(1)} reads/s`;frames=0;lastFps=now}
         const hits=codes.filter(isTarget);
         $('livehit').textContent=hits.length?hits.map(c=>(c.pos?c.pos+' ':'')+(nameOf(c.text)||c.text)).join(' · '):'';
@@ -541,7 +581,7 @@ async function startLive(){
 function liveBlocked(e){
   const inClaude=!!window.claude;
   $('livemsg').textContent=inClaude
-    ?'The live camera is blocked inside Claude. Use Take photo here, or open the hosted copy of this page (see the setup notes) for live view.'
+    ?'The live camera is blocked inside Claude. Use Photo here, or open your hosted copy (e.g. on GitHub Pages) for live view.'
     :'Could not open the camera'+(e&&e.name?` (${e.name})`:'')+'. Allow camera access for this site, and make sure the page is opened over https.';
 }
 function stopLive(){
@@ -549,9 +589,60 @@ function stopLive(){
   live=false;loopId++;
   stream?.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;
   $('stage').classList.remove('live');$('live').textContent='Live camera';$('freeze').hidden=true;$('torch').hidden=true;$('photobtn').hidden=false;
-  if(!img){codes=[];ctx.clearRect(0,0,cv.width,cv.height)}
+  if(!img){codes=[];ctx.clearRect(0,0,cv.width,cv.height)}else fitMedia();
   renderAll(true);
 }
+
+/* station helpers */
+const KEYC='tubefinder.cam',KEYA='tubefinder.autostart';
+const targetSeen=new Map();
+function fl(o){return $('flip').checked?{x:cv.width-o.x,y:cv.height-o.y}:o}
+function fitMedia(){
+  const st=$('stage').getBoundingClientRect(),ar=cv.width/cv.height||1;
+  let w=st.width,h=w/ar;if(h>st.height){h=st.height;w=h*ar}
+  $('media').style.width=Math.floor(w)+'px';$('media').style.height=Math.floor(h)+'px';
+}
+new ResizeObserver(fitMedia).observe($('stage'));
+$('flip').addEventListener('change',()=>{
+  const W=cv.width,H=cv.height;
+  codes.forEach(c=>{c.pts=c.pts.map(o=>({x:W-o.x,y:H-o.y}));c.cx=W-c.cx;c.cy=H-c.cy});
+  gridPositions();targetSeen.clear();store.set('tubefinder.flip',$('flip').checked?'1':'');renderAll(true);draw();
+});
+async function listCams(){
+  try{
+    const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    const cur=stream?.getVideoTracks()[0]?.getSettings().deviceId;
+    $('camsel').innerHTML=cams.map((d,i)=>`<option value="${esc(d.deviceId)}"${d.deviceId===cur?' selected':''}>${esc(d.label||('Camera '+(i+1)))}</option>`).join('');
+    $('camsel').hidden=cams.length<2;
+  }catch(e){}
+}
+$('camsel').addEventListener('change',async()=>{store.set(KEYC,$('camsel').value);stopLive();await startLive()});
+$('auto').addEventListener('change',()=>store.set(KEYA,$('auto').checked?'1':''));
+function drawMap(){
+  const svg=$('map');
+  const cells=codes.filter(c=>c.pos).map(c=>{const m=c.pos.match(/^([A-Z])(\d+)$/);return m?{r:m[1].charCodeAt(0)-65,k:+m[2]-1,c}:null}).filter(Boolean);
+  if(cells.length<2){svg.innerHTML='';return}
+  const R=Math.max(...cells.map(x=>x.r))+1,K=Math.max(...cells.map(x=>x.k))+1,u=24,o=18;
+  svg.setAttribute('viewBox',`0 0 ${o+K*u+2} ${o+R*u+2}`);
+  const at=new Map(cells.map(x=>[x.r+','+x.k,x.c]));
+  let h='';
+  for(let k=0;k<K;k++)h+=`<text x="${o+k*u+u/2}" y="12" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${k+1}</text>`;
+  for(let r=0;r<R;r++){h+=`<text x="7" y="${o+r*u+u/2+4}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${String.fromCharCode(65+r)}</text>`;
+    for(let k=0;k<K;k++){const c=at.get(r+','+k),x=o+k*u+u/2,y=o+r*u+u/2;
+      if(!c)h+=`<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="2 2"/>`;
+      else if(isTarget(c))h+=`<circle cx="${x}" cy="${y}" r="11" fill="#d6127e"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${targets.findIndex(t=>t.toUpperCase()===c.text.toUpperCase())+1}</text>`;
+      else h+=`<circle cx="${x}" cy="${y}" r="9" fill="${nameOf(c.text)?'currentColor':'#f5a623'}" fill-opacity="${nameOf(c.text)?.28:.8}"/>`}}
+  svg.innerHTML=h;
+}
+/* views */
+function showView(){
+  const v=(location.hash||'#find').slice(1),ok=['find','tubes','labels'].includes(v)?v:'find';
+  ['find','tubes','labels'].forEach(n=>{$('v-'+n).hidden=n!==ok});
+  document.querySelectorAll('.top a').forEach(a=>a.dataset.v===ok?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  if(ok==='find')fitMedia();
+}
+addEventListener('hashchange',showView);
+$('fs').addEventListener('click',()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}});
 $('live').addEventListener('click',()=>live?stopLive():startLive());
 $('freeze').addEventListener('click',async()=>{
   if(!live)return;
@@ -572,7 +663,10 @@ const saved=store.get(KEY);
 $('csv').value=saved||sampleCsv();
 try{targets=JSON.parse(store.get(KEYT)||'[]')}catch(e){targets=[]}
 if(!saved&&!targets.length)targets=['AB0001','AB0012'];
+$('flip').checked=!!store.get('tubefinder.flip');$('auto').checked=!!store.get(KEYA);
+showView();
 setList($('csv').value,false);
+if($('auto').checked&&!window.claude)startLive();
 }
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
