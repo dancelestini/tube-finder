@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tube finder</title>
+<meta name="claude:search" content="A lab tool that finds tubes in a freezer box from one photo. You load a list of tube IDs and names, pick the antibodies you want, take a photo of the box from above, and the page reads every Data Matrix or QR code on the caps and highlights the chosen tubes with their grid position. It also makes a PDF of cryo labels with a cap circle and side panel, each with a Data Matrix code, name and ID, plus a printable sheet of test codes. Similar to a 2D rack scanner or a barcode pick-to-light finder.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--sea:light-dark(#bfe3ee,#13313d);--ink:light-dark(#13242e,#e6f0f2);--soft:light-dark(#4d5f68,#9fb4bb);--line:light-dark(#d8d8c8,#2a4350);--brown:light-dark(#a8551b,#e39a5f);--hot:#d6127e;--card:light-dark(#ffffff,#122833)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;line-height:1.05;margin:0}
+h2{font-size:24px;margin-bottom:10px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+button,.btn{font:600 16px Overpass,system-ui,sans-serif;min-height:44px;padding:8px 16px;border-radius:10px;border:2px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button.main,.btn.main{background:var(--hot);border-color:var(--hot);color:#fff}
+button:focus-visible,.btn:focus-within,input:focus-visible,textarea:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+input,textarea{font:16px Overpass,system-ui,sans-serif;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+small,.note{color:var(--soft);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--sea);padding:18px 0 14px}
+header h1{font-size:clamp(32px,6vw,48px)}
+header p{margin:4px 0 0;color:var(--soft);max-width:70ch}
+</style>
+<header><div class="wrap">
+<h1>Tube finder</h1>
+<p>Pick the antibodies you need, take a photo of the box from straight above, and the matching tubes light up.</p>
+</div></header>
+
+<style>
+#find{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;padding:20px 0}
+@media(max-width:860px){#find{grid-template-columns:minmax(0,1fr)}}
+#stage{position:relative;background:var(--ink);border-radius:14px;overflow:hidden;aspect-ratio:1/1;display:grid;place-items:center}
+#stage.has{aspect-ratio:auto}
+#cv{width:100%;height:auto;display:none;touch-action:manipulation}
+#stage.has #cv{display:block}
+#stage.has #ph,#stage.live #ph{display:none}
+#vid{display:none;width:100%;height:auto}
+#stage.live{aspect-ratio:auto}
+#stage.live #vid{display:block}
+#stage.live #cv{display:block;position:absolute;inset:0;height:100%}
+#livebar{display:none;position:absolute;top:10px;left:10px;right:10px;justify-content:space-between;gap:8px;pointer-events:none}
+#stage.live #livebar{display:flex}
+#livebar span{background:rgba(13,28,36,.8);color:#fff;font-weight:600;font-size:14px;padding:6px 10px;border-radius:8px}
+#livebar .on{background:#d6127e}
+.shots [hidden]{display:none!important}
+#ph{width:100%;height:100%}
+#busy{position:absolute;inset:auto 12px 12px 12px;background:rgba(13,28,36,.85);color:#fff;padding:10px 14px;border-radius:10px;display:none;font-weight:600}
+#busy.on{display:block}
+.shots{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.shots label.btn input{display:none}
+#tip{margin-top:8px}
+aside{display:flex;flex-direction:column;gap:14px}
+.box{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:14px}
+#sugg{list-style:none;margin:6px 0 0;padding:0;border-radius:10px;overflow:hidden}
+#sugg li button{width:100%;justify-content:space-between;border:0;border-radius:0;border-top:1px solid var(--line);text-align:left;font-weight:400}
+#sugg li button b{font-weight:600}
+#chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{border:2px solid var(--hot);background:transparent;color:var(--ink);min-height:40px;padding:4px 10px;font-size:15px}
+.chip span{color:var(--hot);font-weight:800}
+#res{list-style:none;margin:0;padding:0}
+#res li{padding:8px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
+#res li:first-child{border-top:0}
+.pos{font-weight:800;font-size:24px;color:var(--hot)}
+.miss .pos{color:var(--soft);font-size:15px;font-weight:600}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--hot)}
+.miss .dot{background:var(--line)}
+#stat{font-weight:600}
+label.tg{display:flex;gap:8px;align-items:center;font-size:15px;min-height:44px}
+label.tg input{width:20px;height:20px}
+#picked{min-height:22px}
+</style>
+<main class="wrap">
+<section id="find">
+<div>
+<div id="stage">
+<svg id="ph" viewBox="0 0 400 400" aria-label="Empty box placeholder"></svg>
+<video id="vid" playsinline muted></video>
+<canvas id="cv" aria-label="Photo of the box with highlighted tubes"></canvas>
+<div id="busy" role="status">Reading codes…</div>
+<div id="livebar"><span id="livestat">Starting camera…</span><span id="livehit"></span></div>
+</div>
+<div class="shots">
+<button id="live" class="main" type="button">Live camera</button>
+<button id="freeze" type="button" hidden>Freeze</button>
+<button id="torch" type="button" hidden>Light</button>
+<label class="btn main" id="photobtn">Take photo<input id="cam" type="file" accept="image/*" capture="environment"></label>
+<label class="btn">Choose image<input id="pick" type="file" accept="image/*"></label>
+<label class="tg"><input id="dim" type="checkbox" checked> Dim other tubes</label>
+</div>
+<p id="livemsg" class="note" aria-live="polite"></p>
+<p id="tip" class="note">Hold the phone flat over the box, fill the frame with the box, avoid glare. Tap a tube in the photo to see what it is.</p>
+<p id="picked" class="note" aria-live="polite"></p>
+</div>
+<aside>
+<div class="box">
+<h2>Find</h2>
+<input id="q" type="search" placeholder="Search name or ID, e.g. CD3" autocomplete="off" aria-label="Search antibody">
+<ul id="sugg"></ul>
+<div id="chips"></div>
+</div>
+<div class="box">
+<p id="stat">No photo yet.</p>
+<ul id="res"></ul>
+</div>
+</aside>
+</section>
+</main>
+
+<style>
+#list{background:var(--sea);padding:24px 0}
+#list .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media(max-width:860px){#list .cols{grid-template-columns:minmax(0,1fr)}}
+#csv{min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:14px}
+.tbl{max-height:320px;overflow:auto;background:var(--card);border-radius:12px;border:2px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:var(--card);font-weight:800}
+td.ok{color:var(--hot);font-weight:800}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+</style>
+<section id="list"><div class="wrap">
+<h2>Your tube list</h2>
+<p class="note">Paste an export from DiData or a spreadsheet: one tube per line, code ID first, then name, then any extra columns for the label (lot, concentration). Commas, semicolons or tabs all work. Saved in this browser only.</p>
+<div class="cols">
+<div>
+<textarea id="csv" aria-label="Tube list" spellcheck="false"></textarea>
+<div class="row"><button id="save" class="main">Use this list</button><button id="ex">Load sample list</button><span id="cnt" class="note"></span></div>
+<p class="note" id="smp"></p>
+</div>
+<div class="tbl"><table class="stack"><thead><tr><th>Code ID</th><th>Name</th><th>In last photo</th></tr></thead><tbody id="tb"></tbody></table></div>
+</div>
+</div></section>
+
+<style>
+#test{padding:24px 0 40px}
+#test .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:20px;align-items:start}
+@media(max-width:860px){#test .cols{grid-template-columns:minmax(0,1fr)}}
+#sheet{width:100%;background:#fff;border-radius:12px;border:2px solid var(--line)}
+#test ol{padding-left:20px;margin:8px 0}
+</style>
+<style>
+#labels{padding:24px 0;border-bottom:2px solid var(--line)}
+#labels .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:860px){#labels .cols{grid-template-columns:minmax(0,1fr)}}
+.opts{display:grid;gap:12px}
+.opts label{display:grid;gap:4px;font-weight:600;font-size:15px}
+.opts select{font:16px Overpass,system-ui,sans-serif;min-height:44px;border:2px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--card);color:var(--ink)}
+.opts .tg{display:flex;font-weight:400}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#prev{width:100%;background:#fff;border-radius:12px;border:2px solid var(--line);padding:18px}
+#prevcap{margin-top:6px}
+#pdfmsg a{color:var(--hot);font-weight:700}
+</style>
+<section id="labels"><div class="wrap">
+<h2>Print labels</h2>
+<p class="note">A PDF at NitroTAG size: the 11.1 mm circle goes on the cap with a Data Matrix code for the box photo, and the 23.9 × 12.7 mm panel wraps the side with a second code, the name, the ID and any extra columns from your list (lot, concentration, date).</p>
+<div class="cols">
+<div class="opts">
+<label>Which tubes<select id="lwhich"><option value="all">All tubes in the list</option><option value="picked">Only the ones picked in Find</option></select></label>
+<div class="pair">
+<label>Layout<select id="lfmt"><option value="a4">A4 test sheet (paper)</option><option value="roll">Label roll, one label per page</option></select></label>
+<label>Copies of each<select id="lcopies"><option>1</option><option>2</option><option>3</option></select></label>
+</div>
+<label class="tg"><input id="lside" type="checkbox" checked> Code on the side panel too (for a handheld scanner)</label>
+<label class="tg"><input id="lcut" type="checkbox" checked> Draw label outlines (cut lines)</label>
+<div class="row"><button id="lmake" class="main">Make PDF</button></div>
+<p id="pdfmsg" class="note" aria-live="polite"></p>
+<p class="note">Print at 100% / “Actual size”, never “Fit to page”. The A4 sheet has a 50 mm ruler to check the scale. For the real roll, set the label printer's page size to 34.9 × 12.7 mm.</p>
+</div>
+<div>
+<svg id="prev" viewBox="-2 -2 39 16.7" aria-label="Preview of one label"></svg>
+<p id="prevcap" class="note"></p>
+</div>
+</div>
+</div></section>
+
+<section id="test"><div class="wrap">
+<h2>Test codes</h2>
+<div class="cols">
+<div>
+<p>Try the reader before buying anything. This sheet puts the first 81 IDs of your list on a 9×9 grid at real cryobox scale: 6 mm Data Matrix codes in 11 mm circles, like the cap part of a NitroTAG label.</p>
+<ol>
+<li>Show this sheet on a computer screen, or save it and print at 100% (300 dpi).</li>
+<li>Pick a few names above, then take a photo of the sheet with your phone.</li>
+<li>The chosen codes should light up with their grid position.</li>
+</ol>
+<div class="row"><button id="mk" class="main">Make test sheet</button><button id="dl" hidden>Save PNG</button></div>
+<p id="dlmsg" class="note"></p>
+</div>
+<img id="sheet" alt="Test sheet of Data Matrix codes on a 9 by 9 grid" hidden>
+</div>
+</div></section>
+
+<script src="zxing.js"></script>
+<script src="jspdf.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY='tubefinder.list',KEYT='tubefinder.targets';
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+const SAMPLE_NAMES=['Anti-CD3 FITC','Anti-CD4 PE','Anti-CD8 APC','Anti-CD19 BV421','Anti-CD45 PerCP','Anti-CD56 PE-Cy7','Anti-CD14 APC-Cy7','Anti-HLA-DR BV510','Anti-CD25 BV605','Anti-FOXP3 AF647','Anti-CD127 BV711','Anti-PD-1 BV785','Anti-Ki-67 AF488','Anti-CD69 PE-Dazzle','Anti-IFN-γ BV650','Anti-TNF-α PE'];
+const sampleCsv=()=>'ID;Name;Lot\n'+Array.from({length:81},(_,i)=>'AB'+String(i+1).padStart(4,'0')+';'+(SAMPLE_NAMES[i]||('Antibody '+(i+1)))+';Lot '+(24100+i*7)).join('\n');
+
+let list=[],byId=new Map(),targets=[],codes=[],img=null,scale=1,isSample=false;
+
+function parse(txt){
+  const out=[];
+  txt.split(/\r?\n/).forEach((l,i)=>{
+    l=l.trim();if(!l)return;
+    const p=l.split(/\t|;|,/).map(s=>s.trim().replace(/^"|"$/g,''));
+    if(i===0&&/^(id|code|barcode|code id|tube)$/i.test(p[0]))return;
+    out.push({id:p[0],name:p[1]||p[0],extra:p.slice(2).filter(Boolean).join(' · ')});
+  });
+  return out;
+}
+function setList(txt,save){
+  list=parse(txt);byId=new Map(list.map(r=>[r.id.toUpperCase(),r]));
+  isSample=txt.trim()===sampleCsv().trim();
+  $('smp').textContent=isSample?'Sample list with made-up antibody names: replace it with your own.':'';
+  $('cnt').textContent=list.length+' tubes';
+  if(save)store.set(KEY,txt);
+  targets=targets.filter(t=>byId.has(t.toUpperCase())||codes.some(c=>c.text===t));
+  renderAll();
+}
+const nameOf=id=>byId.get(String(id).toUpperCase())?.name;
+
+/* placeholder illustration */
+(function(){
+  let s='<rect x="20" y="20" width="360" height="360" rx="18" fill="#1d3946"/>';
+  for(let r=0;r<9;r++)for(let c=0;c<9;c++){const x=48+c*38,y=48+r*38,hot=r===2&&c===3;
+    s+=`<circle cx="${x}" cy="${y}" r="15" fill="${hot?'#d6127e':'#bfe3ee'}" opacity="${hot?1:.55}"/><rect x="${x-6}" y="${y-6}" width="12" height="12" fill="${hot?'#fff':'#13242e'}" opacity=".8"/>`}
+  s+='<circle cx="162" cy="124" r="24" fill="none" stroke="#d6127e" stroke-width="4"/>';
+  $('ph').innerHTML=s;
+})();
+
+/* search & targets */
+function suggest(){
+  const q=$('q').value.trim().toLowerCase();const ul=$('sugg');
+  if(!q){ul.innerHTML='';return}
+  let m=list.filter(r=>r.id.toLowerCase().includes(q)||r.name.toLowerCase().includes(q)).slice(0,8);
+  ul.innerHTML=m.map(r=>`<li><button data-id="${esc(r.id)}"><b>${esc(r.name)}</b><small>${esc(r.id)}</small></button></li>`).join('')
+    ||`<li><button data-id="${esc($('q').value.trim())}"><b>Find code “${esc($('q').value.trim())}”</b><small>not in list</small></button></li>`;
+}
+function addTarget(id){
+  if(!id)return;
+  if(!targets.some(t=>t.toUpperCase()===id.toUpperCase()))targets.push(id);
+  $('q').value='';$('sugg').innerHTML='';store.set(KEYT,JSON.stringify(targets));renderAll();$('q').focus();
+}
+$('q').addEventListener('input',suggest);
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const b=$('sugg').querySelector('button');if(b)addTarget(b.dataset.id)}});
+$('sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(b)addTarget(b.dataset.id)});
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;targets=targets.filter(t=>t!==b.dataset.id);store.set(KEYT,JSON.stringify(targets));renderAll()});
+
+/* photo */
+const cv=$('cv'),ctx=cv.getContext('2d');
+async function load(file){
+  if(!file)return;stopLive();
+  $('busy').classList.add('on');$('busy').textContent='Reading codes…';
+  try{
+    const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
+    const W=bmp.width,H=bmp.height;
+    const full=new OffscreenCanvas(W,H).getContext('2d',{willReadFrequently:true});
+    full.drawImage(bmp,0,0);
+    const t0=performance.now();
+    const res=await ZXingWASM.readBarcodes(full.getImageData(0,0,W,H),{formats:['DataMatrix','QRCode','MicroQRCode'],tryHarder:true,tryRotate:true,maxNumberOfSymbols:255});
+    const ms=Math.round(performance.now()-t0);
+    scale=Math.min(1,1800/Math.max(W,H));
+    cv.width=Math.round(W*scale);cv.height=Math.round(H*scale);
+    img=bmp;
+    const seen=new Set();
+    codes=res.filter(r=>r.isValid&&r.text&&!seen.has(r.text)&&seen.add(r.text)).map(r=>{
+      const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>({x:o.x*scale,y:o.y*scale}));
+      const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4;
+      const size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
+      return{text:r.text,pts,cx,cy,size};
+    });
+    gridPositions();
+    $('stage').classList.add('has');
+    $('stat').dataset.ms=ms;
+    renderAll();
+  }catch(err){
+    $('stat').textContent='Could not read this image: '+(err&&err.message||err);
+  }finally{$('busy').classList.remove('on')}
+}
+$('cam').addEventListener('change',e=>{load(e.target.files[0]);e.target.value=''});
+$('pick').addEventListener('change',e=>{load(e.target.files[0]);e.target.value=''});
+$('dim').addEventListener('change',draw);
+
+/* estimate rack positions (A1 = top-left of the photo) */
+function gridPositions(){
+  codes.forEach(c=>c.pos='');
+  if(codes.length<2)return;
+  const d=codes.map(a=>Math.min(...codes.filter(b=>b!==a).map(b=>Math.hypot(a.cx-b.cx,a.cy-b.cy)))).sort((a,b)=>a-b);
+  const pitch=d[Math.floor(d.length/2)];
+  const minX=Math.min(...codes.map(c=>c.cx)),minY=Math.min(...codes.map(c=>c.cy));
+  codes.forEach(c=>{const r=Math.round((c.cy-minY)/pitch),k=Math.round((c.cx-minX)/pitch);c.pos=(r<26?String.fromCharCode(65+r):'R'+(r+1))+(k+1)});
+}
+
+function isTarget(c){return targets.some(t=>t.toUpperCase()===c.text.toUpperCase())}
+function poly(pts){ctx.beginPath();pts.forEach((o,i)=>i?ctx.lineTo(o.x,o.y):ctx.moveTo(o.x,o.y));ctx.closePath()}
+function draw(){
+  if(!img&&!live)return;
+  const W=cv.width,H=cv.height,lw=Math.max(3,W/300);
+  if(live)ctx.clearRect(0,0,W,H);else ctx.drawImage(img,0,0,W,H);
+  const hits=codes.filter(isTarget);
+  if($('dim').checked&&hits.length){ctx.beginPath();ctx.rect(0,0,W,H);hits.forEach(c=>{ctx.moveTo(c.cx+c.size*1.1,c.cy);ctx.arc(c.cx,c.cy,c.size*1.1,0,7)});ctx.fillStyle='rgba(8,18,24,.6)';ctx.fill('evenodd')}
+  codes.forEach(c=>{if(isTarget(c))return;poly(c.pts);ctx.lineWidth=lw/2;ctx.strokeStyle=nameOf(c.text)?'rgba(191,227,238,.9)':'#f5a623';ctx.stroke()});
+  ctx.font=`800 ${Math.max(16,W/45)}px Overpass,system-ui,sans-serif`;ctx.textBaseline='bottom';
+  hits.forEach(c=>{
+    ctx.beginPath();ctx.arc(c.cx,c.cy,c.size*1.1,0,7);ctx.lineWidth=lw*1.6;ctx.strokeStyle='#d6127e';ctx.stroke();
+    ctx.beginPath();ctx.arc(c.cx,c.cy,c.size*1.1+lw*1.6,0,7);ctx.lineWidth=lw/2;ctx.strokeStyle='#fff';ctx.stroke();
+    const label=(c.pos?c.pos+' · ':'')+(nameOf(c.text)||c.text);
+    const tw=ctx.measureText(label).width,pad=lw*1.5,th=Math.max(16,W/45)*1.3;
+    let x=Math.min(Math.max(c.cx-tw/2-pad,4),W-tw-2*pad-4),y=c.cy-c.size*1.1-lw*3;if(y-th<4)y=c.cy+c.size*1.1+th+lw*3;
+    ctx.fillStyle='#d6127e';ctx.fillRect(x,y-th,tw+2*pad,th);ctx.fillStyle='#fff';ctx.fillText(label,x+pad,y-th*.12);
+  });
+}
+
+function renderAll(light){
+  $('chips').innerHTML=targets.map(t=>`<button class="chip" data-id="${esc(t)}" aria-label="Remove ${esc(nameOf(t)||t)}">${esc(nameOf(t)||t)} <span>×</span></button>`).join('');
+  if(img&&!live){
+    const known=codes.filter(c=>nameOf(c.text)).length,unk=codes.length-known;
+    $('stat').textContent=`${codes.length} codes read`+(unk?` (${unk} not in your list, shown in amber)`:'')+`.`+(codes.length?' Positions count from the top-left tube in the photo.':' Try more light, less glare, or move closer.');
+  }
+  $('res').innerHTML=targets.map(t=>{const c=codes.find(c=>c.text.toUpperCase()===t.toUpperCase());
+    return`<li class="${c?'':'miss'}"><i class="dot"></i><div><b>${esc(nameOf(t)||t)}</b><br><small>${esc(t)}</small></div><span class="pos">${c?esc(c.pos||'Found'):(img||live?(live?'Not seen':'Not in photo'):'')}</span></li>`}).join('')
+    ||'<li><small>Search above to pick one or more tubes.</small></li>';
+  const inPhoto=new Map(codes.map(c=>[c.text.toUpperCase(),c.pos||'yes']));
+  $('tb').innerHTML=list.map(r=>{const p=inPhoto.get(r.id.toUpperCase());return`<tr><td>${esc(r.id)}</td><td>${esc(r.name)}</td><td class="${p?'ok':''}">${p?esc(p):''}</td></tr>`}).join('');
+  draw();
+  if(!light)preview();
+}
+
+cv.addEventListener('click',e=>{
+  const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)*cv.width/r.width,y=(e.clientY-r.top)*cv.height/r.height;
+  let best=null,bd=1e9;codes.forEach(c=>{const d=Math.hypot(c.cx-x,c.cy-y);if(d<bd){bd=d;best=c}});
+  if(best&&bd<best.size*1.6){$('picked').textContent=`Tapped ${best.pos?best.pos+': ':''}${nameOf(best.text)||'not in your list'} (${best.text}). Tap again to toggle highlight.`;
+    if($('picked').dataset.last===best.text){isTarget(best)?targets=targets.filter(t=>t.toUpperCase()!==best.text.toUpperCase()):targets.push(best.text);store.set(KEYT,JSON.stringify(targets));renderAll()}
+    $('picked').dataset.last=best.text}
+});
+
+/* list */
+$('save').addEventListener('click',()=>setList($('csv').value,true));
+$('ex').addEventListener('click',()=>{$('csv').value=sampleCsv();setList($('csv').value,true)});
+
+/* test sheet: 300 dpi, 14 mm pitch, 11 mm caps, 6 mm codes */
+let sheetBlob=null,downloads=null;
+$('mk').addEventListener('click',async()=>{
+  $('mk').disabled=true;$('dlmsg').textContent='Drawing…';
+  try{
+    const ids=(list.length?list:parse(sampleCsv())).slice(0,81).map(r=>r.id);
+    const mm=300/25.4,pitch=14*mm,m=10*mm,N=9,S=Math.round(2*m+N*pitch);
+    const c=new OffscreenCanvas(S,S+Math.round(8*mm)),g=c.getContext('2d');
+    g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+    g.fillStyle='#13242e';g.font=`700 ${Math.round(3*mm)}px Overpass,sans-serif`;g.textAlign='center';
+    for(let k=0;k<N;k++){g.fillText(String(k+1),m+(k+.5)*pitch,m-2*mm);g.fillText(String.fromCharCode(65+k),m-4*mm,m+(k+.5)*pitch+mm)}
+    for(let i=0;i<ids.length;i++){
+      const r=Math.floor(i/N),k=i%N,cx=m+(k+.5)*pitch,cy=m+(r+.5)*pitch;
+      g.beginPath();g.arc(cx,cy,5.5*mm,0,7);g.lineWidth=2;g.strokeStyle='#bbb';g.stroke();
+      const w=await ZXingWASM.writeBarcode(ids[i],{format:'DataMatrix',scale:1,addQuietZones:false});
+      const sym=w.symbol,id=new ImageData(new Uint8ClampedArray(sym.data.length*4),sym.width,sym.height);
+      for(let p=0;p<sym.data.length;p++){const v=sym.data[p];id.data.set([v,v,v,255],p*4)}
+      const t=new OffscreenCanvas(sym.width,sym.height);t.getContext('2d').putImageData(id,0,0);
+      const side=6*mm;g.imageSmoothingEnabled=false;g.drawImage(t,cx-side/2,cy-side/2,side,side);
+    }
+    g.font=`400 ${Math.round(2.6*mm)}px Overpass,sans-serif`;g.textAlign='left';g.fillStyle='#555';
+    g.fillText('Tube finder test sheet · print at 100%, 300 dpi · 14 mm pitch, 6 mm codes',m,S+3*mm);
+    sheetBlob=await c.convertToBlob({type:'image/png'});
+    $('sheet').src=URL.createObjectURL(sheetBlob);$('sheet').hidden=false;
+    $('dl').hidden=!saver();
+    $('dlmsg').textContent=downloads?'':'To keep it, long-press or right-click the image and save it.';
+  }catch(err){$('dlmsg').textContent='Could not draw the sheet: '+(err&&err.message||err)}
+  $('mk').disabled=false;
+});
+$('dl').addEventListener('click',async()=>{
+  try{await saver().save({filename:'tube-finder-test-sheet.png',data:sheetBlob});$('dlmsg').textContent='Saved.'}
+  catch(e){$('dlmsg').textContent='Not saved. You can long-press or right-click the image instead.'}
+});
+window.claude?.use?.('downloads').then(d=>{downloads=d;if(sheetBlob)$('dl').hidden=!d}).catch(()=>{});
+
+/* labels: NitroTAG cap circle 11.1 mm + side panel 23.9 x 12.7 mm, all in mm */
+const D=11.1,RW=23.9,LH=12.7,LW=D+RW,PT=0.3528;
+const symCache=new Map();
+async function sym(text){
+  if(symCache.has(text))return symCache.get(text);
+  const w=await ZXingWASM.writeBarcode(text,{format:'DataMatrix',scale:1,addQuietZones:false});
+  const s={n:w.symbol.width,h:w.symbol.height,dark:Array.from(w.symbol.data,v=>v<128)};symCache.set(text,s);return s;
+}
+const pdfSafe=s=>String(s).replace(/[γΓ]/g,'gamma').replace(/[αΑ]/g,'alpha').replace(/[βΒ]/g,'beta').replace(/κ/g,'kappa').replace(/λ/g,'lambda').replace(/δ/g,'delta').replace(/μ/g,'µ').replace(/[–—]/g,'-').replace(/[^\x20-\x7E\xA0-\xFF]/g,'?');
+let meas=null;
+function fit(str,w,sizes,bold,maxLines){
+  meas.setFont('helvetica',bold?'bold':'normal');
+  for(const pt of sizes){meas.setFontSize(pt);const l=meas.splitTextToSize(str,w);if(l.length<=maxLines&&str.split(/\s+/).every(x=>meas.getTextWidth(x)<=w))return{pt,lines:l}}
+  for(const pt of sizes){meas.setFontSize(pt);const l=meas.splitTextToSize(str,w);if(l.length<=maxLines)return{pt,lines:l}}
+  const pt=sizes[sizes.length-1];meas.setFontSize(pt);let l=meas.splitTextToSize(str,w).slice(0,maxLines);
+  let last=l[maxLines-1];while(last.length>1&&meas.getTextWidth(last+'…')>w)last=last.slice(0,-1);l[maxLines-1]=last+'…';return{pt,lines:l};
+}
+function layout(r,side){
+  meas=meas||new jspdf.jsPDF({unit:'mm'});
+  const codes=[{text:r.id,x:D/2-3,y:LH/2-3,s:6}];
+  let tx=D+1.4;
+  if(side){codes.push({text:r.id,x:D+1.1,y:(LH-8)/2,s:8});tx=D+1.1+8+1}
+  const w=LW-0.8-tx,blocks=[];
+  const nm=fit(pdfSafe(r.name),w,[7,6.5,6,5.5,5],true,2);nm.lines.forEach(s=>blocks.push({pt:nm.pt,bold:true,s}));
+  if(r.name!==r.id){const id=fit(pdfSafe(r.id),w,[6,5.5,5],false,1);blocks.push({pt:id.pt,bold:false,s:id.lines[0]})}
+  if(r.extra){const ex=fit(pdfSafe(r.extra),w,[5,4.5],false,1);blocks.push({pt:ex.pt,bold:false,s:ex.lines[0]})}
+  const lh=b=>b.pt*PT*1.2,total=blocks.reduce((a,b)=>a+lh(b),0);
+  let y=(LH-total)/2;const texts=blocks.map(b=>{const t={x:tx,y:y+b.pt*PT*0.92,pt:b.pt,bold:b.bold,s:b.s};y+=lh(b);return t});
+  return{codes,texts};
+}
+function runs(s){const out=[];for(let r=0;r<s.h;r++){let c=0;while(c<s.n){if(s.dark[r*s.n+c]){let e=c;while(e<s.n&&s.dark[r*s.n+e])e++;out.push([c,r,e-c]);c=e}else c++}}return out}
+async function drawPdfLabel(doc,ox,oy,r,o){
+  const L=layout(r,o.side);
+  if(o.cut){doc.setDrawColor(150);doc.setLineWidth(0.15);doc.setLineDashPattern([0.8,0.6],0);
+    doc.circle(ox+D/2,oy+LH/2,D/2,'S');doc.rect(ox+D,oy,RW,LH,'S');doc.setLineDashPattern([],0)}
+  doc.setFillColor(0,0,0);
+  for(const c of L.codes){const s=await sym(c.text),m=c.s/s.n;for(const[x,y,len]of runs(s))doc.rect(ox+c.x+x*m,oy+c.y+y*m,len*m+0.01,m+0.01,'F')}
+  doc.setTextColor(0);
+  for(const t of L.texts){doc.setFont('helvetica',t.bold?'bold':'normal');doc.setFontSize(t.pt);doc.text(t.s,ox+t.x,oy+t.y)}
+}
+function chosen(){
+  const recs=$('lwhich').value==='picked'?targets.map(t=>byId.get(t.toUpperCase())||{id:t,name:t,extra:''}):list.slice();
+  const n=+$('lcopies').value||1;return recs.flatMap(r=>Array(n).fill(r));
+}
+async function preview(){
+  try{
+    const r=chosen()[0]||list[0];if(!r||!window.jspdf){$('prev').innerHTML='';return}
+    const L=layout(r,$('lside').checked);let svg=`<circle cx="${D/2}" cy="${LH/2}" r="${D/2}" fill="#fff" stroke="#999" stroke-width=".15"/><rect x="${D}" y="0" width="${RW}" height="${LH}" fill="#fff" stroke="#999" stroke-width=".15"/>`;
+    for(const c of L.codes){const s=await sym(c.text),m=c.s/s.n;svg+=`<path fill="#000" d="${runs(s).map(([x,y,len])=>`M${(c.x+x*m).toFixed(3)} ${(c.y+y*m).toFixed(3)}h${(len*m+0.01).toFixed(3)}v${(m+0.01).toFixed(3)}h${(-len*m-0.01).toFixed(3)}z`).join('')}"/>`}
+    for(const t of L.texts)svg+=`<text x="${t.x}" y="${t.y}" font-size="${t.pt*PT}" font-weight="${t.bold?700:400}" font-family="Helvetica,Arial,sans-serif" fill="#000">${esc(t.s)}</text>`;
+    $('prev').innerHTML=svg;
+    const n=chosen().length,per=60;
+    $('prevcap').textContent=`Shown about 4× real size. ${n} label${n===1?'':'s'}`+($('lfmt').value==='a4'?` on ${Math.max(1,Math.ceil(n/per))} A4 page${n>per?'s':''}.`:`, one per page.`);
+  }catch(e){$('prevcap').textContent='Preview failed: '+(e&&e.message||e)}
+}
+['lwhich','lfmt','lcopies','lside','lcut'].forEach(i=>$(i).addEventListener('change',preview));
+let pdfUrl=null;
+$('lmake').addEventListener('click',async()=>{
+  const recs=chosen();if(!recs.length){$('pdfmsg').textContent=$('lwhich').value==='picked'?'Pick some tubes in Find first.':'Your list is empty.';return}
+  $('lmake').disabled=true;$('pdfmsg').textContent='Building PDF…';
+  try{
+    const roll=$('lfmt').value==='roll',o={side:$('lside').checked,cut:!roll&&$('lcut').checked};
+    let doc;
+    if(roll){doc=new jspdf.jsPDF({unit:'mm',format:[LH,LW],orientation:'landscape'});
+      for(let i=0;i<recs.length;i++){if(i)doc.addPage([LH,LW],'landscape');await drawPdfLabel(doc,0,0,recs[i],o)}}
+    else{
+      doc=new jspdf.jsPDF({unit:'mm',format:'a4'});const mx=12,my=14,gx=4.5,gy=4.5,cols=4,rows=15,per=cols*rows,pages=Math.ceil(recs.length/per);
+      for(let p=0;p<pages;p++){
+        if(p)doc.addPage();
+        doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);
+        doc.text(`Tube finder labels · NitroTAG 34.9 x 12.7 mm · page ${p+1} of ${pages}`,mx,8);
+        for(let i=0;i<per&&p*per+i<recs.length;i++){const c=i%cols,r=Math.floor(i/cols);await drawPdfLabel(doc,mx+c*(LW+gx),my+r*(LH+gy),recs[p*per+i],o)}
+        const ry=284;doc.setDrawColor(0);doc.setLineWidth(0.25);doc.line(mx,ry,mx+50,ry);
+        for(let k=0;k<=50;k+=5)doc.line(mx+k,ry,mx+k,ry-(k%10?1.5:3));
+        doc.setFontSize(7);doc.setTextColor(60);doc.text('This line should measure exactly 50 mm. If not, print at 100% / Actual size.',mx+54,ry);
+      }
+    }
+    const blob=doc.output('blob'),name=roll?'tube-labels-roll.pdf':'tube-labels-A4.pdf';
+    if(pdfUrl)URL.revokeObjectURL(pdfUrl);pdfUrl=URL.createObjectURL(blob);
+    if(saver()){try{await saver().save({filename:name,data:blob});$('pdfmsg').textContent=`Saved ${name} (${recs.length} labels).`}
+      catch(e){$('pdfmsg').textContent='Not saved: the download was declined.'}}
+    else $('pdfmsg').innerHTML=`PDF ready (${recs.length} labels). Saving isn't available in this view: open the page from claude.ai while signed in. <a id="pdflink" href="${pdfUrl}" target="_blank" rel="noopener">Try opening it</a>`;
+  }catch(e){$('pdfmsg').textContent='Could not build the PDF: '+(e&&e.message||e)}
+  $('lmake').disabled=false;
+});
+
+/* saving: Claude's downloads capability, or a normal download when hosted elsewhere */
+function saver(){
+  if(downloads)return downloads;
+  if(!window.claude)return{save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}};
+  return null;
+}
+
+/* live camera */
+let live=false,stream=null,worker=null,busyDecode=false,seenMap=new Map(),loopId=0,frames=0,lastFps=performance.now(),dk=1;
+const vid=$('vid'),OPTS={formats:['DataMatrix','QRCode','MicroQRCode'],tryHarder:true,tryRotate:true,maxNumberOfSymbols:255};
+function makeWorker(){
+  try{
+    const base=new URL('.',location.href).href;
+    const src=`importScripts(${JSON.stringify(base+'zxing.js')});ZXingWASM.prepareZXingModule({overrides:{locateFile:(p,pre)=>p.endsWith('.wasm')?${JSON.stringify(base+'zxing_full.wasm')}:pre+p}});
+onmessage=async e=>{try{const r=await ZXingWASM.readBarcodes(e.data,${JSON.stringify(OPTS)});postMessage(r.filter(x=>x.isValid&&x.text).map(x=>({text:x.text,position:x.position})))}catch(err){postMessage([])}}`;
+    return new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+  }catch(e){return null}
+}
+function decodeFrame(imgData){
+  if(worker)return new Promise(res=>{worker.onmessage=e=>res(e.data);worker.onerror=()=>{worker=null;res(null)};worker.postMessage(imgData,[imgData.data.buffer])});
+  return ZXingWASM.readBarcodes(imgData,OPTS).then(r=>r.filter(x=>x.isValid&&x.text));
+}
+async function startLive(){
+  $('livemsg').textContent='';
+  if(!navigator.mediaDevices?.getUserMedia){liveBlocked();return}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+  }catch(e){liveBlocked(e);return}
+  vid.srcObject=stream;await vid.play().catch(()=>{});
+  await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));
+  live=true;img=null;codes=[];seenMap.clear();
+  const VW=vid.videoWidth,VH=vid.videoHeight;
+  dk=Math.min(1,1600/Math.max(VW,VH));cv.width=Math.round(VW*dk);cv.height=Math.round(VH*dk);
+  $('stage').classList.remove('has');$('stage').classList.add('live');
+  $('live').textContent='Stop camera';$('freeze').hidden=false;$('photobtn').hidden=true;
+  const track=stream.getVideoTracks()[0],caps=track.getCapabilities?.()||{};
+  $('torch').hidden=!caps.torch;
+  if(!worker)worker=makeWorker();
+  $('stat').textContent=`Live: ${VW}×${VH}. Hold the phone flat over the box.`;
+  const id=++loopId;
+  const grab=document.createElement('canvas'),gx=grab.getContext('2d',{willReadFrequently:true});
+  const maxSide=2560,gk=Math.min(1,maxSide/Math.max(VW,VH));grab.width=Math.round(VW*gk);grab.height=Math.round(VH*gk);
+  (async function loop(){
+    while(live&&id===loopId){
+      if(vid.readyState>=2){
+        gx.drawImage(vid,0,0,grab.width,grab.height);
+        const res=await decodeFrame(gx.getImageData(0,0,grab.width,grab.height));
+        if(!live||id!==loopId)break;
+        const now=performance.now(),f=dk/gk;
+        (res||[]).forEach(r=>{const p=r.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft].map(o=>({x:o.x*f,y:o.y*f}));
+          const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4,size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
+          seenMap.set(r.text,{text:r.text,pts,cx,cy,size,t:now})});
+        for(const[k,v]of seenMap)if(now-v.t>900)seenMap.delete(k);
+        codes=[...seenMap.values()];gridPositions();
+        frames++;if(now-lastFps>1000){$('livestat').textContent=`${codes.length} codes · ${(frames*1000/(now-lastFps)).toFixed(1)} reads/s`;frames=0;lastFps=now}
+        const hits=codes.filter(isTarget);
+        $('livehit').textContent=hits.length?hits.map(c=>(c.pos?c.pos+' ':'')+(nameOf(c.text)||c.text)).join(' · '):'';
+        $('livehit').className=hits.length?'on':'';$('livehit').hidden=!hits.length;
+        renderAll(true);
+      }else await new Promise(r=>setTimeout(r,100));
+    }
+  })();
+}
+function liveBlocked(e){
+  const inClaude=!!window.claude;
+  $('livemsg').textContent=inClaude
+    ?'The live camera is blocked inside Claude. Use Take photo here, or open the hosted copy of this page (see the setup notes) for live view.'
+    :'Could not open the camera'+(e&&e.name?` (${e.name})`:'')+'. Allow camera access for this site, and make sure the page is opened over https.';
+}
+function stopLive(){
+  if(!live&&!stream)return;
+  live=false;loopId++;
+  stream?.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;
+  $('stage').classList.remove('live');$('live').textContent='Live camera';$('freeze').hidden=true;$('torch').hidden=true;$('photobtn').hidden=false;
+  if(!img){codes=[];ctx.clearRect(0,0,cv.width,cv.height)}
+  renderAll(true);
+}
+$('live').addEventListener('click',()=>live?stopLive():startLive());
+$('freeze').addEventListener('click',async()=>{
+  if(!live)return;
+  const c=document.createElement('canvas');c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext('2d').drawImage(vid,0,0);
+  stopLive();load(c);
+});
+let torchOn=false;
+$('torch').addEventListener('click',async()=>{
+  const t=stream?.getVideoTracks()[0];if(!t)return;torchOn=!torchOn;
+  try{await t.applyConstraints({advanced:[{torch:torchOn}]});$('torch').textContent=torchOn?'Light off':'Light'}catch(e){torchOn=false}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&live)stopLive()});
+
+/* boot */
+ZXingWASM.prepareZXingModule({overrides:{locateFile:(p,pre)=>p.endsWith('.wasm')?new URL('zxing_full.wasm',location.href).href:pre+p},fireImmediately:true})
+  .catch(err=>{$('stat').textContent='The code reader failed to load: '+(err&&err.message||err)});
+const saved=store.get(KEY);
+$('csv').value=saved||sampleCsv();
+try{targets=JSON.parse(store.get(KEYT)||'[]')}catch(e){targets=[]}
+if(!saved&&!targets.length)targets=['AB0001','AB0012'];
+setList($('csv').value,false);
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
