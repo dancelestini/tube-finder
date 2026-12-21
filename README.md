@@ -8,12 +8,13 @@ Everything runs in the browser. The tube list is saved only in each browser (loc
 
 ## Views
 - **Find**: live camera (or a photo), search box, results with positions, box map.
-- **Tubes**: paste the list exported from DiData or a spreadsheet: `ID;Name;extra columns`.
-- **Labels**: PDF of NitroTAG-size labels (11.1 mm cap circle + 23.9 × 12.7 mm side panel), A4 test sheet or one label per page for the roll printer, plus a test sheet of codes.
+- **Tubes**: **Import CSV** (a DiData or spreadsheet export). Only the tube ID column and the antibody–reporter column are used; each entry is read as antibody + reporter, so “Brilliant Violet 421™ anti-human CD19 (HIB19)” becomes `CD19 BV421` (clone HIB19). Columns are guessed from their headers and can be changed in the preview; rows that can't be recognised are marked and keep the text from the file. A separate reporter column is supported too. The list can also be edited by hand (`ID;Name;extra`).
+- **Labels**: PDF of NitroTAG-size labels (11.1 mm cap circle with a 6 mm Data Matrix and the short name underneath, + 23.9 × 12.7 mm side panel), A4 test sheet or one label per page for the roll printer, plus a test sheet of codes.
 
 ## Station use
 - Start typing anywhere to search. `Enter` picks the top match, `Esc` clears the search and then all picks, `Backspace` in an empty box removes the last pick.
 - A USB barcode scanner (keyboard mode) works: scan a tube's side code and it is highlighted in the box.
+- **Freeze** reads one full-resolution still and keeps the camera (or the paired phone) connected; **Back to live** resumes. With a paired phone, the phone sends its full-resolution photo to the laptop.
 - A picked tube that disappears from view for 2 s is marked **Taken out**.
 - **Turn view 180°** if the camera is mounted so that A1 shows at the bottom right.
 - **Start the camera when this page opens** and **Full screen** for a dedicated screen.

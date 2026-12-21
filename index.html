@@ -172,16 +172,40 @@ table{border-collapse:collapse;width:100%;font-size:15px}
 th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
 th{position:sticky;top:0;background:var(--card);font-weight:800}
 td.ok{color:var(--hot);font-weight:800}
+#list label.btn input{display:none}
+#list h3{font-size:19px;margin:18px 0 4px}
+#imp{background:var(--card);border:2px solid var(--ink);border-radius:14px;padding:14px;margin-top:12px}
+#imp h3{margin-top:0}
+.maps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media(max-width:700px){.maps{grid-template-columns:minmax(0,1fr)}}
+.maps label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.maps select{font:15px Overpass,system-ui,sans-serif;min-height:42px;border:2px solid var(--line);border-radius:10px;padding:4px 8px;background:var(--card);color:var(--ink)}
+td.warn{color:#b45309;font-weight:700}
+#impsum b{color:var(--hot)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
 </style>
 <section id="list"><div class="wrap">
 <h2>Your tube list</h2>
-<p class="note">Paste an export from DiData or a spreadsheet: one tube per line, code ID first, then name, then any extra columns for the label (lot, concentration). Commas, semicolons or tabs all work. Saved in this browser only.</p>
+<p class="note">Import a CSV export from DiData or a spreadsheet. Only the tube ID and the antibody–reporter column are used: each entry is read as antibody + reporter (e.g. “Brilliant Violet 421™ anti-human CD19” becomes CD19 BV421). Saved in this browser only.</p>
+<div class="row"><label class="btn main">Import CSV<input id="csvfile" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></label><button id="ex" type="button">Load sample list</button><button id="exdl" type="button">Save sample CSV</button><span id="cnt" class="note"></span></div>
+<div id="imp" hidden>
+<h3 id="impname"></h3>
+<div class="maps">
+<label>Tube ID column<select id="mid"></select></label>
+<label>Antibody–reporter column<select id="mab"></select></label>
+<label>Separate reporter column<select id="mrep"></select></label>
+</div>
+<p id="impsum"></p>
+<div class="tbl"><table class="stack"><thead><tr><th>ID</th><th>In the file</th><th>Antibody</th><th>Reporter</th></tr></thead><tbody id="imptb"></tbody></table></div>
+<div class="row"><button id="impgo" class="main" type="button">Use these tubes</button><button id="impx" type="button">Cancel</button></div>
+</div>
+<p class="note" id="smp"></p>
+<h3>List in use</h3>
+<p class="note">One tube per line: ID; name; anything after that is printed on the side label. You can edit it here.</p>
 <div class="cols">
 <div>
 <textarea id="csv" aria-label="Tube list" spellcheck="false"></textarea>
-<div class="row"><button id="save" class="main">Use this list</button><button id="ex">Load sample list</button><span id="cnt" class="note"></span></div>
-<p class="note" id="smp"></p>
+<div class="row"><button id="save" class="main">Use this list</button></div>
 </div>
 <div class="tbl"><table class="stack"><thead><tr><th>Code ID</th><th>Name</th><th>In last photo</th></tr></thead><tbody id="tb"></tbody></table></div>
 </div>
@@ -219,6 +243,7 @@ td.ok{color:var(--hot);font-weight:800}
 <label>Layout<select id="lfmt"><option value="a4">A4 test sheet (paper)</option><option value="roll">Label roll, one label per page</option></select></label>
 <label>Copies of each<select id="lcopies"><option>1</option><option>2</option><option>3</option></select></label>
 </div>
+<label class="tg"><input id="lcap" type="checkbox" checked> Name under the cap code (small, so you can still find tubes by eye)</label>
 <label class="tg"><input id="lside" type="checkbox" checked> Code on the side panel too (for a handheld scanner)</label>
 <label class="tg"><input id="lcut" type="checkbox" checked> Draw label outlines (cut lines)</label>
 <div class="row"><button id="lmake" class="main">Make PDF</button></div>
@@ -260,8 +285,116 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const KEY='tubefinder.list',KEYT='tubefinder.targets';
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 
-const SAMPLE_NAMES=['Anti-CD3 FITC','Anti-CD4 PE','Anti-CD8 APC','Anti-CD19 BV421','Anti-CD45 PerCP','Anti-CD56 PE-Cy7','Anti-CD14 APC-Cy7','Anti-HLA-DR BV510','Anti-CD25 BV605','Anti-FOXP3 AF647','Anti-CD127 BV711','Anti-PD-1 BV785','Anti-Ki-67 AF488','Anti-CD69 PE-Dazzle','Anti-IFN-γ BV650','Anti-TNF-α PE'];
-const sampleCsv=()=>'ID;Name;Lot\n'+Array.from({length:81},(_,i)=>'AB'+String(i+1).padStart(4,'0')+';'+(SAMPLE_NAMES[i]||('Antibody '+(i+1)))+';Lot '+(24100+i*7)).join('\n');
+/* antibody–reporter recogniser: "Brilliant Violet 421 anti-human CD19 (HIB19)" -> {marker:'CD19', reporter:'BV421', clone:'HIB19'} */
+const REPORTERS=['BUV395','BUV496','BUV563','BUV615','BUV661','BUV737','BUV805','V450','V500','BV421','BV480','BV510','BV570','BV605','BV650','BV711','BV750','BV785','BB515','BB700','BYG584','BYG790','RB545','RB613','RB705','RB780',
+'PE-Cy5.5','PE-Cy5','PE-Cy7','PE-Dazzle 594','PE-CF594','PE-Texas Red','PE-Fire 640','PE-Fire 700','PE-Fire 810','PE-eFluor 610','PE-Vio770','PE-Alexa Fluor 610','PE',
+'PerCP-Cy5.5','PerCP-eFluor 710','PerCP-Vio700','PerCP',
+'APC-Cy7','APC-H7','APC-R700','APC-Fire 750','APC-Fire 810','APC-eFluor 780','APC-Vio770','APC-Alexa Fluor 750','APC',
+'FITC','AF350','AF405','AF430','AF488','AF514','AF532','AF546','AF555','AF568','AF594','AF633','AF647','AF660','AF680','AF700','AF750','AF790',
+'Pacific Blue','Pacific Orange','eFluor 450','eFluor 506','eFluor 660','Super Bright 436','Super Bright 600','Super Bright 645','Super Bright 702','Super Bright 780',
+'Spark Blue 550','Spark Blue 574','Spark YG 570','Spark YG 593','Spark NIR 685','Spark UV 387','Spark Violet 423','Spark Violet 500','Spark Red 718',
+'NovaFluor Blue 530','NovaFluor Blue 555','NovaFluor Blue 610','NovaFluor Red 660','NovaFluor Red 685','NovaFluor Red 700','NovaFluor Yellow 610','NovaFluor Yellow 690',
+'VioBlue','VioGreen','VioBright 515','StarBright Violet 440','StarBright Violet 515','StarBright Blue 520',
+'cFluor B515','cFluor R668','Zombie NIR','Zombie Aqua','Zombie Violet','7-AAD','DAPI','Biotin','HRP','Unconjugated','Purified'];
+const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+/* each reporter as a pattern that allows -, /, space or nothing between its parts */
+const REP_RX=REPORTERS.slice().sort((a,b)=>b.length-a.length).map(r=>({r,rx:new RegExp('(^|[^A-Za-z0-9])('+r.split(/[\s-]+/).map(reEsc).join('[\\s\\-/]*')+')(?![A-Za-z0-9.]*\\d)(?![A-Za-z0-9])','i')}));
+function normalise(s){
+  return String(s).replace(/[®™©]/g,'').replace(/[–—]/g,'-')
+    .replace(/Brilliant\s*Ultra\s*Violet\s*(?=\d)/ig,'BUV').replace(/Brilliant\s*Violet\s*(?=\d)/ig,'BV').replace(/Brilliant\s*Blue\s*(?=\d)/ig,'BB')
+    .replace(/Real\s*Blue\s*(?=\d)/ig,'RB').replace(/Alexa\s*Fluor\s*(?=\d)/ig,'AF').replace(/\bA(?=(350|405|430|488|514|532|546|555|568|594|633|647|660|680|700|750|790)\b)/g,'AF')
+    .replace(/Cyanine\s*/ig,'Cy').replace(/\bAPC\s*\/\s*Cy/ig,'APC-Cy').replace(/\bPE\s*\/\s*Cy/ig,'PE-Cy').replace(/\bPerCP\s*\/\s*Cy/ig,'PerCP-Cy')
+    .replace(/\bPE\s*\/\s*Dazzle/ig,'PE-Dazzle').replace(/\bAPC\s*\/\s*Fire/ig,'APC-Fire').replace(/\bPE\s*\/\s*Fire/ig,'PE-Fire')
+    .replace(/\bFluorescein(\s*isothiocyanate)?\b/ig,'FITC').replace(/\bPhycoerythrin\b/ig,'PE').replace(/\bAllophycocyanin\b/ig,'APC')
+    .replace(/\b(BUV|BV|BB|RB|AF)\s+(\d{3})\b/g,'$1$2')
+    .replace(/\s+/g,' ').trim();
+}
+function cleanMarker(s){
+  let m=s.replace(/\b(mouse|rat|rabbit|goat|hamster|armenian hamster|human|hu|ms|monoclonal|polyclonal|recombinant|antibody|antibodies|ab|mab|conjugated?|isotype|ctrl|control|kappa|lambda|κ|λ|reagent|flow|for|with|to)\b/ig,' ')
+    .replace(/\banti\s*-?\s*/ig,' ').replace(/[,;:]/g,' ').replace(/\s+/g,' ').replace(/^[\s\-/]+|[\s\-/]+$/g,'').trim();
+  m=m.replace(/\bcd\s*-?\s*(\d+)([a-z]*)\b/ig,(x,n,suf)=>'CD'+n+(suf.length>1?suf.toUpperCase():suf));
+  m=m.replace(/\b(hla)\s*-?\s*(dr|dq|dp|abc|a|b|c)\b/ig,(x,a,b)=>'HLA-'+b.toUpperCase());
+  m=m.replace(/\bki\s*-?\s*67\b/ig,'Ki-67').replace(/\bpd\s*-?\s*(l?1)\b/ig,(x,n)=>'PD-'+n.toUpperCase()).replace(/\bfoxp3\b/ig,'FOXP3').replace(/\bifn\s*-?\s*(g|gamma|γ)\b/ig,'IFN-γ').replace(/\btnf\s*-?\s*(a|alpha|α)\b/ig,'TNF-α').replace(/\bil\s*-?\s*(\d+[a-z]?)\b/ig,(x,n)=>'IL-'+n.toUpperCase()).replace(/\btcr\s*/ig,'TCR ').replace(/\bccr(\d+)\b/ig,'CCR$1').replace(/\bcxcr(\d+)\b/ig,'CXCR$1');
+  return m.replace(/\s+/g,' ').trim();
+}
+function identify(raw,reporterCol){
+  const s=normalise(raw);let rest=s,reporter='',clone='';
+  const cl=/\((?:clone\s*)?([A-Za-z0-9.\-]+)\)/i.exec(rest)||/\bclone[:\s]+([A-Za-z0-9.\-]+)/i.exec(rest);
+  if(cl){const v=cl[1],alias=!/clone/i.test(cl[0])&&(/^[A-Za-z]{2,8}$/.test(v)||/^(PD-?L?1|CD\d+[A-Za-z]*)$/i.test(v));if(!alias)clone=v;rest=rest.replace(cl[0],' ')}
+  const src=reporterCol?normalise(reporterCol):rest;
+  for(const {r,rx} of REP_RX){const m=rx.exec(src);if(m){reporter=r;if(!reporterCol)rest=rest.slice(0,m.index+m[1].length)+' '+rest.slice(m.index+m[0].length);break}}
+  if(clone&&REPORTERS.some(r=>r.toLowerCase()===clone.toLowerCase())){if(!reporter)reporter=clone;clone=''}
+  rest=rest.replace(/\([^)]*\)/g,' ');
+  let marker=/isotype/i.test(rest)?('Isotype '+((/\bIg[GMAE]\d?[a-z]?\b/i.exec(rest)||[''])[0])).trim():cleanMarker(rest);
+  if(!marker&&/^(Zombie|7-AAD|DAPI)/.test(reporter))marker='Viability';
+  if(/viability|live\s*\/?\s*dead/i.test(marker))marker='Viability';
+  const name=[marker||'?',reporter||'?'].join(' ');
+  return{marker,reporter,clone,name,ok:!!marker&&!!reporter};
+}
+
+/* made-up sample export, in the shape of a DiData CSV export with an antibody-reporter column */
+const SAMPLE_AB=[['CD3','UCHT1'],['CD4','SK3'],['CD8','SK1'],['CD19','HIB19'],['CD20','2H7'],['CD14','M5E2'],['CD16','3G8'],['CD56','HCD56'],['CD45','HI30'],['CD45RA','HI100'],['CD45RO','UCHL1'],['CD25','BC96'],['CD127','A019D5'],['FOXP3','259D'],['CD62L','DREG-56'],['CCR7','G043H7'],['CD27','O323'],['CD28','CD28.2'],['CD38','HIT2'],['CD69','FN50'],['HLA-DR','L243'],['PD-1','EH12.2H7'],['CTLA-4','BNI3'],['TIGIT','A15153G'],['LAG-3','11C3C65'],['TIM-3','F38-2E2'],['Ki-67','Ki-67'],['IFN-γ','4S.B3'],['TNF-α','MAb11'],['IL-2','MQ1-17H12'],['IL-17A','BL168'],['CD11b','ICRF44'],['CD11c','3.9'],['CD123','6H6'],['CD1c','L161'],['CD141','M80'],['CD33','WM53'],['CD34','581'],['CD10','HI10a'],['CD24','ML5'],['CD21','Bu32'],['IgD','IA6-2'],['IgM','MHM-88'],['CD95','DX2'],['CD57','HNK-1'],['CD161','HP-3G10'],['TCRγδ','B1'],['CD7','CD7-6B7'],['CD2','RPA-2.10'],['CD5','UCHT2'],['CXCR5','J252D4'],['CXCR3','G025H7'],['CCR6','G034E3'],['CCR4','L291H4'],['CD39','A1'],['CD73','AD2'],['CD44','IM7'],['CD103','Ber-ACT8'],['CD49d','9F10'],['CD86','IT2.2'],['CD80','2D10'],['CD40','5C3'],['CD83','HB15e'],['CD163','GHI/61'],['CD206','15-2'],['CD64','10.1'],['CD15','W6D3'],['CD66b','G10F5'],['CD71','CY1G4'],['CD235a','HI264'],['CD41','HIP8'],['CD61','VI-PL2'],['CD31','WM59'],['CD146','P1H12'],['CD45','2D1'],['CD3','SK7'],['CD4','RPA-T4'],['CD8','RPA-T8'],['CD19','SJ25C1'],['Isotype IgG1','MOPC-21'],['Viability','']];
+const SAMPLE_FL=['FITC','PE','APC','BV421','PE-Cy7','APC-Cy7','PerCP-Cy5.5','BV510','BV605','BV650','BV711','BV785','AF488','AF647','AF700','PE-Dazzle 594','BUV395','BUV737'];
+const LONG={BV421:'Brilliant Violet 421™',BV510:'Brilliant Violet 510™',BV605:'Brilliant Violet 605™',BV650:'Brilliant Violet 650™',BV711:'Brilliant Violet 711™',BV785:'Brilliant Violet 785™','PE-Cy7':'PE/Cyanine7','APC-Cy7':'APC/Cyanine7','PerCP-Cy5.5':'PerCP/Cyanine5.5',AF488:'Alexa Fluor® 488',AF647:'Alexa Fluor® 647',AF700:'Alexa Fluor® 700','PE-Dazzle 594':'PE/Dazzle™ 594'};
+function sampleExport(){
+  const rows=SAMPLE_AB.map(([m,cl],i)=>{
+    const r=m==='Viability'?'Zombie NIR':SAMPLE_FL[(i*7)%SAMPLE_FL.length],k=i%6;
+    const ar=m==='Viability'?'Zombie NIR™ Fixable Viability':m.startsWith('Isotype')?`${r} Mouse IgG1, κ Isotype Ctrl`
+      :k===0?`${m} ${r}`:k===1?`Anti-Human ${m} ${r}`:k===2?`${m}-${r}`:k===3?`${LONG[r]||r} anti-human ${m} Antibody`:k===4?`${r} Mouse Anti-Human ${m}`:`${m} (${cl}) ${r}`;
+    return['AB'+String(i+1).padStart(4,'0'),'"'+ar.replace(/"/g,'""')+'"',cl,'Lot '+(24100+i*7),'Antibody box 1',String.fromCharCode(65+Math.floor(i/9))+(i%9+1),'4 °C'].join(';');
+  });
+  return'Barcode;Antibody-Reporter;Clone;Lot;Box;Position;Storage\n'+rows.join('\n');
+}
+/* CSV with quotes; delimiter guessed from the first line */
+function readCsv(text){
+  const first=text.split(/\r?\n/,1)[0]||'',d=[';',',','\t'].map(c=>[c,first.split(c).length]).sort((a,b)=>b[1]-a[1])[0][0];
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const ch=text[i];
+    if(q){if(ch==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=ch}
+    else if(ch==='"')q=true;else if(ch===d){row.push(f);f=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}else f+=ch}
+  if(f||row.length){row.push(f);rows.push(row)}
+  return rows.map(r=>r.map(x=>x.trim())).filter(r=>r.some(Boolean));
+}
+async function fileText(f){
+  const b=new Uint8Array(await f.arrayBuffer());
+  if(b[0]===0xFF&&b[1]===0xFE)return new TextDecoder('utf-16le').decode(b);
+  if(b[0]===0xFE&&b[1]===0xFF)return new TextDecoder('utf-16be').decode(b);
+  let t=new TextDecoder('utf-8').decode(b);if(t.includes('\uFFFD'))t=new TextDecoder('windows-1252').decode(b);
+  return t.replace(/^\uFEFF/,'');
+}
+function guessCols(head){
+  const h=head.map(x=>x.toLowerCase());const find=rx=>h.findIndex(x=>rx.test(x));
+  let id=find(/barcode|bar code/);if(id<0)id=find(/^(id|tube ?id|code|code ?id|sample ?id|identifier|uid|tube)$/);
+  let ab=find(/antibod.*reporter|reporter.*antibod/);let rep=-1;
+  if(ab<0){ab=find(/antibod|reagent|marker|target|specificity|description|product|^name$/);rep=find(/reporter|fluor|conjugate|dye/);if(ab<0&&rep>=0){ab=rep;rep=-1}}
+  if(rep===ab)rep=-1;
+  return{id,ab,rep};
+}
+const toListText=rows=>'ID;Name;Clone\n'+rows.map(r=>[r.id,r.name,r.clone?'clone '+r.clone:''].map(x=>String(x).replace(/[;\n]/g,',')).join(';').replace(/;$/,'')).join('\n');
+let imp=null;
+function openImport(name,text){
+  const rows=readCsv(text);if(rows.length<2){$('smp').textContent='That file has no rows to import.';return}
+  imp={name,head:rows[0],rows:rows.slice(1)};const g=guessCols(imp.head);
+  const opts=(sel,none)=>(none?`<option value="-1">${none}</option>`:'')+imp.head.map((h,i)=>`<option value="${i}"${i===sel?' selected':''}>${esc(h||('Column '+(i+1)))}</option>`).join('');
+  $('mid').innerHTML=opts(g.id,'None: number the tubes AB0001…');$('mab').innerHTML=opts(g.ab<0?0:g.ab);$('mrep').innerHTML=opts(g.rep,'None: reporter is in the same column');
+  $('impname').textContent='Import '+name;$('imp').hidden=false;renderImport();$('imp').scrollIntoView({block:'nearest'});
+}
+function importRows(){
+  const id=+$('mid').value,ab=+$('mab').value,rep=+$('mrep').value,seen=new Set();
+  return imp.rows.map((r,i)=>{const raw=r[ab]||'',rr=rep>=0?(r[rep]||''):'';if(!raw&&!rr)return null;
+    const x=identify(raw,rr);const tid=(id>=0?r[id]:'')||'AB'+String(i+1).padStart(4,'0');
+    const dup=seen.has(tid.toUpperCase());seen.add(tid.toUpperCase());
+    return{id:tid,raw:raw+(rr?' · '+rr:''),...x,name:x.ok?x.name:(raw||rr||tid),dup}}).filter(Boolean);
+}
+function renderImport(){
+  const rows=importRows(),bad=rows.filter(r=>!r.ok).length,dup=rows.filter(r=>r.dup).length;
+  $('impsum').innerHTML=`<b>${rows.length}</b> tubes · ${rows.length-bad} recognised`+(bad?` · <b>${bad}</b> to check (orange): they keep the text from the file`:'')+(dup?` · <b>${dup}</b> duplicate IDs`:'');
+  $('imptb').innerHTML=rows.slice(0,400).map(r=>`<tr><td class="${r.dup?'warn':''}">${esc(r.id)}</td><td>${esc(r.raw)}</td><td class="${r.marker?'':'warn'}">${esc(r.marker||'not found')}</td><td class="${r.reporter?'':'warn'}">${esc(r.reporter||'not found')}</td></tr>`).join('');
+  $('impgo').textContent=`Use these ${rows.length} tubes`;
+}
+let sampleCache='';
+const sampleCsv=()=>sampleCache||(sampleCache=toListText(readCsv(sampleExport()).slice(1).map(r=>{const x=identify(r[1]);return{id:r[0],name:x.ok?x.name:r[1],clone:x.clone}})));
 
 let list=[],byId=new Map(),targets=[],codes=[],img=null,scale=1,isSample=false;
 
@@ -278,7 +411,7 @@ function parse(txt){
 function setList(txt,save){
   list=parse(txt);byId=new Map(list.map(r=>[r.id.toUpperCase(),r]));
   isSample=txt.trim()===sampleCsv().trim();
-  $('smp').textContent=isSample?'Sample list with made-up antibody names: replace it with your own.':'';
+  if(isSample)$('smp').textContent='Sample list with made-up tubes: import your own CSV to replace it.';
   $('cnt').textContent=list.length+' tubes';
   if(save)store.set(KEY,txt);
   targets=targets.filter(t=>byId.has(t.toUpperCase())||codes.some(c=>c.text===t));
@@ -327,8 +460,8 @@ $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
 
 /* photo */
 const cv=$('cv'),ctx=cv.getContext('2d');
-async function load(file){
-  if(!file)return;stopLive();
+async function load(file,keep){
+  if(!file)return;if(!keep)stopLive();
   $('busy').classList.add('on');$('busy').textContent='Reading codes…';
   try{
     const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
@@ -375,7 +508,7 @@ function poly(pts){ctx.beginPath();pts.forEach((o,i)=>i?ctx.lineTo(o.x,o.y):ctx.
 function draw(){
   if(!img&&!live)return;
   const W=cv.width,H=cv.height,lw=Math.max(3,W/300);
-  ctx.save();if($('flip').checked)ctx.setTransform(-1,0,0,-1,W,H);ctx.drawImage(live?vid:img,0,0,W,H);ctx.restore();
+  ctx.save();if($('flip').checked)ctx.setTransform(-1,0,0,-1,W,H);ctx.drawImage(live&&!frozen?vid:img,0,0,W,H);ctx.restore();
   const hits=codes.filter(isTarget);
   if($('dim').checked&&hits.length){ctx.beginPath();ctx.rect(0,0,W,H);hits.forEach(c=>{ctx.moveTo(c.cx+c.size*1.1,c.cy);ctx.arc(c.cx,c.cy,c.size*1.1,0,7)});ctx.fillStyle='rgba(8,18,24,.6)';ctx.fill('evenodd')}
   codes.forEach(c=>{if(isTarget(c))return;poly(c.pts);ctx.lineWidth=lw/2;ctx.strokeStyle=nameOf(c.text)?'rgba(191,227,238,.9)':'#f5a623';ctx.stroke()});
@@ -392,7 +525,7 @@ function draw(){
 
 function renderAll(light){
   $('chips').innerHTML=targets.map(t=>`<button class="chip" data-id="${esc(t)}" aria-label="Remove ${esc(nameOf(t)||t)}">${esc(nameOf(t)||t)} <span>×</span></button>`).join('');
-  if(img&&!live){
+  if(img&&(!live||frozen)){
     const known=codes.filter(c=>nameOf(c.text)).length,unk=codes.length-known;
     $('stat').textContent=`${codes.length} codes read`+(unk?` (${unk} not in your list, shown in amber)`:'')+`.`+(codes.length?' Positions count from the top-left tube in the photo.':' Try more light, less glare, or move closer.');
   }
@@ -418,14 +551,20 @@ cv.addEventListener('click',e=>{
 
 /* list */
 $('save').addEventListener('click',()=>setList($('csv').value,true));
-$('ex').addEventListener('click',()=>{$('csv').value=sampleCsv();setList($('csv').value,true)});
+$('ex').addEventListener('click',()=>openImport('sample-didata-export.csv',sampleExport()));
+$('csvfile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{openImport(f.name,await fileText(f))}catch(err){$('smp').textContent='Could not read the file: '+(err&&err.message||err)}});
+['mid','mab','mrep'].forEach(i=>$(i).addEventListener('change',renderImport));
+$('impx').addEventListener('click',()=>{$('imp').hidden=true;imp=null});
+$('impgo').addEventListener('click',()=>{const rows=importRows();$('csv').value=toListText(rows);setList($('csv').value,true);$('imp').hidden=true;imp=null;$('smp').textContent=`Imported ${rows.length} tubes.`});
+$('exdl').addEventListener('click',async()=>{const s=saver();if(!s){$('smp').textContent='Saving files is not available here.';return}
+  try{await s.save({filename:'sample-didata-export.csv',data:new Blob(['\uFEFF'+sampleExport()],{type:'text/csv'})})}catch(e){}});
 
 /* test sheet: 300 dpi, 14 mm pitch, 11 mm caps, 6 mm codes */
 let sheetBlob=null,downloads=null;
 $('mk').addEventListener('click',async()=>{
   $('mk').disabled=true;$('dlmsg').textContent='Drawing…';
   try{
-    const ids=(list.length?list:parse(sampleCsv())).slice(0,81).map(r=>r.id);
+    const recs=(list.length?list:parse(sampleCsv())).slice(0,81),ids=recs.map(r=>r.id);
     const mm=300/25.4,pitch=14*mm,m=10*mm,N=9,S=Math.round(2*m+N*pitch);
     const c=new OffscreenCanvas(S,S+Math.round(8*mm)),g=c.getContext('2d');
     g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
@@ -438,7 +577,10 @@ $('mk').addEventListener('click',async()=>{
       const sym=w.symbol,id=new ImageData(new Uint8ClampedArray(sym.data.length*4),sym.width,sym.height);
       for(let p=0;p<sym.data.length;p++){const v=sym.data[p];id.data.set([v,v,v,255],p*4)}
       const t=new OffscreenCanvas(sym.width,sym.height);t.getContext('2d').putImageData(id,0,0);
-      const side=6*mm;g.imageSmoothingEnabled=false;g.drawImage(t,cx-side/2,cy-side/2,side,side);
+      const side=6*mm;g.imageSmoothingEnabled=false;g.drawImage(t,cx-side/2,cy-side/2-0.7*mm,side,side);
+      g.save();g.fillStyle='#000';g.textAlign='center';let fs=1.6*mm;g.font=`700 ${fs}px Helvetica,Arial,sans-serif`;
+      const nm=recs[i].name;while(g.measureText(nm).width>6.8*mm&&fs>1.2*mm){fs-=0.1*mm;g.font=`700 ${fs}px Helvetica,Arial,sans-serif`}
+      g.fillText(nm,cx,cy+3.6*mm+0.35*mm,6.8*mm);g.restore();
     }
     g.font=`400 ${Math.round(2.6*mm)}px Overpass,sans-serif`;g.textAlign='left';g.fillStyle='#555';
     g.fillText('Tube finder test sheet · print at 100%, 300 dpi · 14 mm pitch, 6 mm codes',m,S+3*mm);
@@ -472,9 +614,11 @@ function fit(str,w,sizes,bold,maxLines){
   const pt=sizes[sizes.length-1];meas.setFontSize(pt);let l=meas.splitTextToSize(str,w).slice(0,maxLines);
   let last=l[maxLines-1];while(last.length>1&&meas.getTextWidth(last+'…')>w)last=last.slice(0,-1);l[maxLines-1]=last+'…';return{pt,lines:l};
 }
-function layout(r,side){
+function layout(r,side,cap){
   meas=meas||new jspdf.jsPDF({unit:'mm'});
-  const codes=[{text:r.id,x:D/2-3,y:LH/2-3,s:6}];
+  const codes=[{text:r.id,x:D/2-3,y:LH/2-3-(cap?0.7:0),s:6}],capTexts=[];
+  if(cap){const c=fit(pdfSafe(r.name),6.8,[4.6,4.2,3.8,3.5],true,1),capH=c.pt*PT*0.72;
+    capTexts.push({x:D/2,y:LH/2+3-0.7+0.6+capH,pt:c.pt,bold:true,s:c.lines[0],align:'center'})}
   let tx=D+1.4;
   if(side){codes.push({text:r.id,x:D+1.1,y:(LH-8)/2,s:8});tx=D+1.1+8+1}
   const w=LW-0.8-tx,blocks=[];
@@ -483,17 +627,17 @@ function layout(r,side){
   if(r.extra){const ex=fit(pdfSafe(r.extra),w,[5,4.5],false,1);blocks.push({pt:ex.pt,bold:false,s:ex.lines[0]})}
   const lh=b=>b.pt*PT*1.2,total=blocks.reduce((a,b)=>a+lh(b),0);
   let y=(LH-total)/2;const texts=blocks.map(b=>{const t={x:tx,y:y+b.pt*PT*0.92,pt:b.pt,bold:b.bold,s:b.s};y+=lh(b);return t});
-  return{codes,texts};
+  return{codes,texts:texts.concat(capTexts)};
 }
 function runs(s){const out=[];for(let r=0;r<s.h;r++){let c=0;while(c<s.n){if(s.dark[r*s.n+c]){let e=c;while(e<s.n&&s.dark[r*s.n+e])e++;out.push([c,r,e-c]);c=e}else c++}}return out}
 async function drawPdfLabel(doc,ox,oy,r,o){
-  const L=layout(r,o.side);
+  const L=layout(r,o.side,o.cap);
   if(o.cut){doc.setDrawColor(150);doc.setLineWidth(0.15);doc.setLineDashPattern([0.8,0.6],0);
     doc.circle(ox+D/2,oy+LH/2,D/2,'S');doc.rect(ox+D,oy,RW,LH,'S');doc.setLineDashPattern([],0)}
   doc.setFillColor(0,0,0);
   for(const c of L.codes){const s=await sym(c.text),m=c.s/s.n;for(const[x,y,len]of runs(s))doc.rect(ox+c.x+x*m,oy+c.y+y*m,len*m+0.01,m+0.01,'F')}
   doc.setTextColor(0);
-  for(const t of L.texts){doc.setFont('helvetica',t.bold?'bold':'normal');doc.setFontSize(t.pt);doc.text(t.s,ox+t.x,oy+t.y)}
+  for(const t of L.texts){doc.setFont('helvetica',t.bold?'bold':'normal');doc.setFontSize(t.pt);doc.text(t.s,ox+t.x,oy+t.y,t.align?{align:t.align}:undefined)}
 }
 function chosen(){
   const recs=$('lwhich').value==='picked'?targets.map(t=>byId.get(t.toUpperCase())||{id:t,name:t,extra:''}):list.slice();
@@ -502,21 +646,21 @@ function chosen(){
 async function preview(){
   try{
     const r=chosen()[0]||list[0];if(!r||!window.jspdf){$('prev').innerHTML='';return}
-    const L=layout(r,$('lside').checked);let svg=`<circle cx="${D/2}" cy="${LH/2}" r="${D/2}" fill="#fff" stroke="#999" stroke-width=".15"/><rect x="${D}" y="0" width="${RW}" height="${LH}" fill="#fff" stroke="#999" stroke-width=".15"/>`;
+    const L=layout(r,$('lside').checked,$('lcap').checked);let svg=`<circle cx="${D/2}" cy="${LH/2}" r="${D/2}" fill="#fff" stroke="#999" stroke-width=".15"/><rect x="${D}" y="0" width="${RW}" height="${LH}" fill="#fff" stroke="#999" stroke-width=".15"/>`;
     for(const c of L.codes){const s=await sym(c.text),m=c.s/s.n;svg+=`<path fill="#000" d="${runs(s).map(([x,y,len])=>`M${(c.x+x*m).toFixed(3)} ${(c.y+y*m).toFixed(3)}h${(len*m+0.01).toFixed(3)}v${(m+0.01).toFixed(3)}h${(-len*m-0.01).toFixed(3)}z`).join('')}"/>`}
-    for(const t of L.texts)svg+=`<text x="${t.x}" y="${t.y}" font-size="${t.pt*PT}" font-weight="${t.bold?700:400}" font-family="Helvetica,Arial,sans-serif" fill="#000">${esc(t.s)}</text>`;
+    for(const t of L.texts)svg+=`<text x="${t.x}" y="${t.y}"${t.align==='center'?' text-anchor="middle"':''} font-size="${t.pt*PT}" font-weight="${t.bold?700:400}" font-family="Helvetica,Arial,sans-serif" fill="#000">${esc(t.s)}</text>`;
     $('prev').innerHTML=svg;
     const n=chosen().length,per=60;
     $('prevcap').textContent=`Shown about 4× real size. ${n} label${n===1?'':'s'}`+($('lfmt').value==='a4'?` on ${Math.max(1,Math.ceil(n/per))} A4 page${n>per?'s':''}.`:`, one per page.`);
   }catch(e){$('prevcap').textContent='Preview failed: '+(e&&e.message||e)}
 }
-['lwhich','lfmt','lcopies','lside','lcut'].forEach(i=>$(i).addEventListener('change',preview));
+['lwhich','lfmt','lcopies','lside','lcut','lcap'].forEach(i=>$(i).addEventListener('change',preview));
 let pdfUrl=null;
 $('lmake').addEventListener('click',async()=>{
   const recs=chosen();if(!recs.length){$('pdfmsg').textContent=$('lwhich').value==='picked'?'Pick some tubes in Find first.':'Your list is empty.';return}
   $('lmake').disabled=true;$('pdfmsg').textContent='Building PDF…';
   try{
-    const roll=$('lfmt').value==='roll',o={side:$('lside').checked,cut:!roll&&$('lcut').checked};
+    const roll=$('lfmt').value==='roll',o={side:$('lside').checked,cut:!roll&&$('lcut').checked,cap:$('lcap').checked};
     let doc;
     if(roll){doc=new jspdf.jsPDF({unit:'mm',format:[LH,LW],orientation:'landscape'});
       for(let i=0;i<recs.length;i++){if(i)doc.addPage([LH,LW],'landscape');await drawPdfLabel(doc,0,0,recs[i],o)}}
@@ -576,7 +720,7 @@ async function startLive(){
   await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));
   live=true;img=null;codes=[];seenMap.clear();const id=++loopId;
   const VW=vid.videoWidth,VH=vid.videoHeight;
-  dk=Math.min(1,1600/Math.max(VW,VH));cv.width=Math.round(VW*dk);cv.height=Math.round(VH*dk);
+  dk=Math.min(1,1600/Math.max(VW,VH));liveSize=()=>{cv.width=Math.round(VW*dk);cv.height=Math.round(VH*dk);fitMedia()};liveSize();
   $('stage').classList.remove('has');$('stage').classList.add('live');fitMedia();listCams();targetSeen.clear();
   (function frame(){if(!live||id!==loopId)return;draw();requestAnimationFrame(frame)})();
   $('live').textContent='Stop camera';$('freeze').hidden=false;$('photobtn').hidden=true;
@@ -588,7 +732,8 @@ async function startLive(){
   const maxSide=2560,gk=Math.min(1,maxSide/Math.max(VW,VH));grab.width=Math.round(VW*gk);grab.height=Math.round(VH*gk);
   (async function loop(){
     while(live&&id===loopId){
-      if(vid.readyState>=2){
+      if(frozen)await new Promise(r=>setTimeout(r,250));
+      else if(vid.readyState>=2){
         gx.drawImage(vid,0,0,grab.width,grab.height);
         const res=await decodeFrame(gx.getImageData(0,0,grab.width,grab.height));
         if(!live||id!==loopId)break;
@@ -602,6 +747,7 @@ async function startLive(){
 let lastRate=0;
 /* norm: [{t:text,p:[[x,y]x4] in 0..1 of the camera frame}] -> codes on screen */
 function ingest(norm,extra){
+  if(frozen)return;
   const now=performance.now(),W=cv.width,H=cv.height;
   norm.forEach(r=>{const pts=r.p.map(([x,y])=>fl({x:x*W,y:y*H}));
     const cx=pts.reduce((a,o)=>a+o.x,0)/4,cy=pts.reduce((a,o)=>a+o.y,0)/4,size=Math.max(...pts.map(o=>Math.hypot(o.x-cx,o.y-cy)))*1.414;
@@ -623,6 +769,7 @@ function liveBlocked(e){
     :'Could not open the camera'+(e&&e.name?` (${e.name})`:'')+'. Allow camera access for this site, and make sure the page is opened over https.';
 }
 function stopLive(){
+  if(frozen){frozen=false;clearTimeout(snapTimer);$('freeze').textContent='Freeze';$('freeze').disabled=false}
   if(remote){remote=false;closePair()}
   if(!live&&!stream)return;
   live=false;loopId++;
@@ -701,7 +848,9 @@ async function startPair(){
   peer.on('open',()=>$('pairstat').textContent='Waiting for the phone…');
   peer.on('error',e=>$('pairstat').textContent='Pairing problem: '+(e.type||e)+'. Check that both devices are online, then try again.');
   peer.on('connection',c=>{conn=c;c.on('open',()=>{sendTargets(true);$('pairstat').textContent='Phone connected, starting video…'});c.on('close',phoneGone);
-    c.on('data',m=>{if(m&&m.type==='codes'&&remote)ingest(m.codes,`phone ${m.fps||0} reads/s`)})});
+    c.on('data',m=>{if(!m||!remote)return;
+      if(m.type==='codes')ingest(m.codes,`phone ${m.fps||0} reads/s`);
+      else if(m.type==='snapimg'&&!frozen){clearTimeout(snapTimer);freezeFrom(new Blob([m.data],{type:'image/jpeg'}))}})});
   peer.on('call',cl=>{call=cl;cl.answer();cl.on('stream',s=>startRemote(s));cl.on('close',phoneGone)});
 }
 async function startRemote(s){
@@ -711,10 +860,10 @@ async function startRemote(s){
   await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));
   live=true;remote=true;img=null;codes=[];seenMap.clear();targetSeen.clear();const id=++loopId;
   const size=()=>{const VW=vid.videoWidth,VH=vid.videoHeight,k=Math.min(1,1600/Math.max(VW,VH)),w=Math.round(VW*k),h=Math.round(VH*k);if(w&&(w!==cv.width||h!==cv.height)){cv.width=w;cv.height=h;fitMedia()}};
-  size();vid.onresize=size;
+  size();vid.onresize=()=>{if(!frozen)size()};liveSize=()=>{cv.width=0;size()};
   $('stage').classList.remove('has');$('stage').classList.add('live');fitMedia();
   (function frame(){if(!live||id!==loopId)return;draw();requestAnimationFrame(frame)})();
-  $('live').textContent='Disconnect phone';$('pair').hidden=true;$('freeze').hidden=true;$('photobtn').hidden=true;$('torch').hidden=true;
+  $('live').textContent='Disconnect phone';$('pair').hidden=true;$('freeze').hidden=false;$('photobtn').hidden=true;$('torch').hidden=true;
   $('stat').textContent='Phone camera connected. The phone reads the codes; pick tubes here.';
   sendTargets(true);
 }
@@ -735,7 +884,13 @@ function enterCamMode(code){
     peer.on('open',()=>{
       conn=peer.connect('tubefinder-'+code);
       conn.on('open',()=>{$('camstat').textContent='Connected: keep this phone above the box. Pick tubes on the laptop.';call=peer.call('tubefinder-'+code,stream)});
-      conn.on('data',m=>{if(m&&m.type==='targets'){targets=m.targets||[];(m.names||[]).forEach(([k,v])=>remoteNames.set(k,v));renderAll(true)}});
+      conn.on('data',async m=>{
+        if(m&&m.type==='targets'){targets=m.targets||[];(m.names||[]).forEach(([k,v])=>remoteNames.set(k,v));renderAll(true)}
+        else if(m&&m.type==='snap'&&live){
+          const c=document.createElement('canvas');c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext('2d').drawImage(vid,0,0);
+          const b=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
+          try{conn.send({type:'snapimg',data:await b.arrayBuffer()});$('camstat').textContent=`Sent a ${c.width}×${c.height} photo to the laptop.`}catch(e){}
+        }});
       conn.on('close',()=>$('camstat').textContent='The laptop disconnected. Scan its new code to pair again.');
     });
     peer.on('error',e=>$('camstat').textContent='Pairing problem: '+(e.type||e)+'. Scan the code on the laptop again.');
@@ -753,10 +908,25 @@ function showView(){
 addEventListener('hashchange',showView);
 $('fs').addEventListener('click',()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}});
 $('live').addEventListener('click',()=>live?stopLive():startLive());
+/* freeze: read one full-resolution still while staying connected; "Back to live" resumes */
+let frozen=false,liveSize=null,snapTimer=0;
+function setFrozen(on){
+  frozen=on;clearTimeout(snapTimer);$('freeze').disabled=false;$('freeze').textContent=on?'Back to live':'Freeze';
+  if(!on){img=null;$('stage').classList.remove('has');seenMap.clear();codes=[];targetSeen.clear();liveSize&&liveSize();$('stat').textContent=remote?'Phone camera connected.':'Live camera.';renderAll(true)}
+}
+async function freezeFrom(src){await load(src,true);if(live){setFrozen(true);renderAll(true)}}
 $('freeze').addEventListener('click',async()=>{
+  if(frozen){setFrozen(false);return}
   if(!live)return;
+  if(remote){
+    if(!conn||!conn.open)return;
+    $('freeze').disabled=true;$('busy').classList.add('on');$('busy').textContent='Getting a full-resolution photo from the phone…';
+    try{conn.send({type:'snap'})}catch(e){}
+    snapTimer=setTimeout(()=>{$('busy').classList.remove('on');$('freeze').disabled=false;$('livemsg').textContent='The phone did not send a photo. Try again.'},20000);
+    return;
+  }
   const c=document.createElement('canvas');c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext('2d').drawImage(vid,0,0);
-  stopLive();load(c);
+  freezeFrom(c);
 });
 let torchOn=false;
 $('torch').addEventListener('click',async()=>{
